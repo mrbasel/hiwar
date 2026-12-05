@@ -81,6 +81,7 @@ METHODS = {
     "semantic_bge_m3_quantized": semantic_bge_m3_quantized,
     "hybrid_bge_m3_quantized": hybrid_bge_m3_quantized,
     "pg_bm25": postgres.pg_bm25,
-    "pg_bm25_stem": postgres.pg_bm25_stem,
-    "pg_tsvector": postgres.pg_tsvector,
+    "pg_semantic": postgres.pg_semantic,
+    "pg_semantic_4k": postgres.pg_semantic_4k,
+    "pg_hybrid": postgres.pg_hybrid,
 }
