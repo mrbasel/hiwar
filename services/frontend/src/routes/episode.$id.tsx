@@ -37,9 +37,7 @@ export const Route = createFileRoute("/episode/$id")({
   head: ({ loaderData }) => ({
     meta: [
       {
-        title: loaderData
-          ? `${loaderData.episode.title ?? "حلقة"} | ${loaderData.episode.show.trim()}`
-          : "بحث في البودكاست",
+        title: `حوار | ${loaderData?.episode.title ?? "حلقة"}`,
       },
     ],
   }),
