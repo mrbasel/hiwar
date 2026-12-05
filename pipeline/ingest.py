@@ -25,7 +25,8 @@ download archive. Then it sends what it found, one record per line:
 Records are checked and written one at a time. A bad one is reported on
 stderr and skipped, and the exit status is 1. After any video, the worker is
 started to publish them in the background: on the server, writing the file
-in RAWI_WORKER_TRIGGER starts it (a systemd path unit watches it).
+in RAWI_WORKER_TRIGGER starts it (a systemd path unit watches it). The
+database is DATABASE_URL.
 """
 
 import json
@@ -35,8 +36,10 @@ import shlex
 import sys
 from pathlib import Path
 
+from psycopg.types.json import Jsonb
+
 from .parse import INFO_KEYS
-from .serve_db import connect, delete_episode, now, pack, set_info
+from .serve_db import connect, delete_episode, now, set_info
 from .update import read_sources
 from .worker import MAX_ATTEMPTS
 
@@ -54,13 +57,12 @@ class BadRecord(Exception):
 
 def plan(conn, sources):
     for src in sources:
-        conn.execute("INSERT OR IGNORE INTO sources (url, kind, status, added_at) VALUES (?, ?, 'backfilling', ?)",
-                     (src["url"], src["kind"], now()))
-    conn.commit()
+        conn.execute("INSERT INTO sources (url, kind, status, added_at) VALUES (%s, %s, 'backfilling', %s)"
+                     " ON CONFLICT (url) DO NOTHING", (src["url"], src["kind"], now()))
     state = {row[0]: row for row in conn.execute(
         "SELECT url, status, captions_seen, checked_at, last_new_at FROM sources")}
     waiting, stuck = conn.execute(
-        "SELECT count(*), coalesce(sum(attempts >= ?), 0) FROM inbox", (MAX_ATTEMPTS,)).fetchone()
+        "SELECT count(*), count(*) FILTER (WHERE attempts >= %s) FROM inbox", (MAX_ATTEMPTS,)).fetchone()
     return {
         "sources": [
             {**{k: v for k, v in src.items() if k in ("url", "kind", "name", "folder")},
@@ -88,17 +90,20 @@ def add_video(conn, record):
         raise BadRecord(f"captions must be tracks among {sorted(TRACKS)}")
     if not all(isinstance(t, dict) and isinstance(t.get("events"), list) for t in captions.values()):
         raise BadRecord("a caption track isn't json3")
-    if conn.execute("SELECT status FROM videos WHERE id = ?", (record["id"],)).fetchone() == ("deleted",):
+    if conn.execute("SELECT status FROM videos WHERE id = %s", (record["id"],)).fetchone() == ("deleted",):
         raise BadRecord("deleted from the site; not added again")
     t = now()
     conn.execute(
-        "INSERT OR REPLACE INTO inbox (video_id, source, folder, info, captions, received_at) VALUES (?, ?, ?, ?, ?, ?)",
-        (record["id"], record.get("source"), record["folder"], pack({k: info.get(k) for k in INFO_KEYS}),
-         pack(captions) if captions else None, t))
+        "INSERT INTO inbox (video_id, source, folder, info, captions, received_at) VALUES (%s, %s, %s, %s, %s, %s)"
+        " ON CONFLICT (video_id) DO UPDATE SET source = excluded.source, folder = excluded.folder,"
+        " info = excluded.info, captions = excluded.captions, received_at = excluded.received_at,"
+        " attempts = 0, error = NULL",
+        (record["id"], record.get("source"), record["folder"], Jsonb({k: info.get(k) for k in INFO_KEYS}),
+         Jsonb(captions) if captions else None, t))
     conn.execute(
         "INSERT INTO videos (id, source, channel_id, upload_date, status, first_seen, updated_at)"
-        " VALUES (?, ?, ?, ?, 'queued', ?, ?)"
-        " ON CONFLICT (id) DO UPDATE SET source = coalesce(excluded.source, source),"
+        " VALUES (%s, %s, %s, %s, 'queued', %s, %s)"
+        " ON CONFLICT (id) DO UPDATE SET source = coalesce(excluded.source, videos.source),"
         " channel_id = excluded.channel_id, upload_date = excluded.upload_date, status = 'queued',"
         " reason = NULL, updated_at = excluded.updated_at",
         (record["id"], record.get("source"), info.get("channel_id"), info.get("upload_date"), t, t))
@@ -108,16 +113,16 @@ def add_outcome(conn, record):
     check_id(record)
     if record.get("status") not in OUTCOMES:
         raise BadRecord(f"status must be one of {sorted(OUTCOMES)}")
-    status = conn.execute("SELECT status FROM videos WHERE id = ?", (record["id"],)).fetchone()
+    status = conn.execute("SELECT status FROM videos WHERE id = %s", (record["id"],)).fetchone()
     if status and status[0] in ("built", "queued", "deleted"):
         raise BadRecord(f"already {status[0]}")
     t = now()
     conn.execute(
         "INSERT INTO videos (id, source, channel_id, upload_date, status, reason, attempts, first_seen, updated_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-        " ON CONFLICT (id) DO UPDATE SET source = coalesce(excluded.source, source),"
-        " channel_id = coalesce(excluded.channel_id, channel_id),"
-        " upload_date = coalesce(excluded.upload_date, upload_date), status = excluded.status,"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " ON CONFLICT (id) DO UPDATE SET source = coalesce(excluded.source, videos.source),"
+        " channel_id = coalesce(excluded.channel_id, videos.channel_id),"
+        " upload_date = coalesce(excluded.upload_date, videos.upload_date), status = excluded.status,"
         " reason = excluded.reason, attempts = excluded.attempts, updated_at = excluded.updated_at",
         (record["id"], record.get("source"), record.get("channel_id"), record.get("upload_date"),
          record["status"], record.get("reason"), int(record.get("attempts") or 0), t, t))
@@ -129,8 +134,10 @@ def add_source(conn, record):
         raise BadRecord(f"source status must be one of {sorted(SOURCE_STATUSES)}")
     if not fields:
         raise BadRecord("nothing to update")
-    columns = ", ".join(f"{k} = ?" for k in fields)
-    if not conn.execute(f"UPDATE sources SET {columns} WHERE url = ?", (*fields.values(), record.get("url"))).rowcount:
+    if "captions_seen" in fields:
+        fields["captions_seen"] = bool(fields["captions_seen"])
+    columns = ", ".join(f"{k} = %s" for k in fields)
+    if not conn.execute(f"UPDATE sources SET {columns} WHERE url = %s", (*fields.values(), record.get("url"))).rowcount:
         raise BadRecord(f"unknown source: {record.get('url')!r}")
 
 
@@ -148,7 +155,7 @@ def add(conn, lines):
             handler = HANDLERS.get(record.get("type")) if isinstance(record, dict) else None
             if not handler:
                 raise BadRecord("type must be one of " + ", ".join(HANDLERS))
-            with conn:
+            with conn.transaction():
                 handler(conn, record)
             counts[record["type"]] += 1
         except (BadRecord, ValueError, TypeError) as e:
@@ -173,7 +180,7 @@ def main():
     if command not in allowed or (command == "delete") != bool(rest):
         sys.exit(__doc__.split("\n\n")[1])
 
-    conn = connect(os.environ.get("DB_PATH", "rawi.db"))
+    conn = connect()
     if command == "plan":
         json.dump(plan(conn, read_sources(ROOT / "sources.toml")), sys.stdout, ensure_ascii=False)
         print()
@@ -185,9 +192,10 @@ def main():
         sys.exit(1 if errors else 0)
     else:
         for episode_id in rest:
-            with conn:
+            with conn.transaction():
                 found = delete_episode(conn, episode_id)
-                conn.execute("UPDATE videos SET status = 'deleted', updated_at = ? WHERE id = ?", (now(), episode_id))
+                conn.execute("UPDATE videos SET status = 'deleted', updated_at = %s WHERE id = %s",
+                             (now(), episode_id))
                 if found:
                     set_info(conn, published_at=now())
             print(f"{episode_id}: {'deleted' if found else 'not published'}", file=sys.stderr)
