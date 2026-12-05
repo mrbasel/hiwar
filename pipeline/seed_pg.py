@@ -1,10 +1,12 @@
-"""Seed the server's Postgres database (pipeline/schema.sql) from its SQLite one.
+"""Seed the server's Postgres database from its SQLite one.
 
     uv run python -m pipeline.seed_pg --db rawi.db [--replace]
 
-DATABASE_URL names the Postgres database; it must be empty, unless --replace,
-which drops the tables first. Everything is copied as it is, ids included,
-except what SQLite kept in another form:
+DATABASE_URL names the Postgres database. Its schema comes from the API's
+migrations (services/api/src/db/schema.ts; `pnpm db:migrate`), and it must
+have no episodes, unless --replace, which empties every table first.
+Everything is copied as it is, ids included, except what SQLite kept in
+another form:
 
 - a section's segments: zlib-compressed JSON there, JSONB here
 - the text the full-text index sees: SQLite's index doesn't keep it, so it's
@@ -14,8 +16,9 @@ except what SQLite kept in another form:
   back as int8 * scale, made unit length again. That's what the site
   rescored with, within 0.9998 cosine of the originals.
 
-The indexes are built once the rows are in, which is faster than one row at a
-time. Stop the worker first, so the SQLite database doesn't change midway.
+The search indexes are dropped while the rows go in and built again from
+their definitions after, which is faster than one row at a time. Stop the
+worker first, so the SQLite database doesn't change midway.
 """
 
 import argparse
@@ -33,8 +36,9 @@ from pgvector.psycopg import register_vector
 from .db import section_norms
 from .sections import section_text
 
-SCHEMA = os.path.join(os.path.dirname(__file__), "schema.sql")
 TABLES = ["build_info", "inbox", "videos", "sources", "docs", "sections", "episodes", "channels"]
+# Built after the copy; the rest are small, or back a constraint.
+DEFERRED_INDEXES = ["sections_search", "docs_bits"]
 
 
 def log(msg):
@@ -43,14 +47,6 @@ def log(msg):
 
 def unpack(blob):
     return json.loads(zlib.decompress(blob)) if blob is not None else None
-
-
-def schema_statements():
-    """(tables, indexes): schema.sql's statements, without its comments."""
-    lines = [line.split("--")[0] for line in open(SCHEMA, encoding="utf-8")]
-    statements = [s.strip() for s in "\n".join(lines).split(";") if s.strip()]
-    indexes = [s for s in statements if s.upper().startswith("CREATE INDEX")]
-    return [s for s in statements if s not in indexes], indexes
 
 
 def copy(pg, src, table, columns, query, row=lambda r: r):
@@ -80,14 +76,19 @@ def doc_row(r):
 
 
 def seed(src, pg, replace):
+    if not pg.execute("SELECT to_regclass('episodes') IS NOT NULL").fetchone()[0]:
+        raise SystemExit("no tables in the Postgres database: run the API's migrations first (pnpm db:migrate)")
     if replace:
-        pg.execute(f"DROP TABLE IF EXISTS {', '.join(TABLES)} CASCADE")
-    tables, indexes = schema_statements()
-    for statement in tables:
-        pg.execute(statement)
+        pg.execute(f"TRUNCATE {', '.join(TABLES)}")
+    elif pg.execute("SELECT EXISTS (SELECT 1 FROM episodes)").fetchone()[0]:
+        raise SystemExit("the Postgres database already has episodes; --replace empties it")
     register_vector(pg)
-    if pg.execute("SELECT EXISTS (SELECT 1 FROM episodes)").fetchone()[0]:
-        raise SystemExit("the Postgres database already has episodes; --replace drops them")
+    indexes = [row[0] for row in pg.execute(
+        "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = ANY(%s)", (DEFERRED_INDEXES,))]
+    if len(indexes) != len(DEFERRED_INDEXES):
+        raise SystemExit(f"expected the indexes {', '.join(DEFERRED_INDEXES)}; are the migrations up to date?")
+    for name in DEFERRED_INDEXES:
+        pg.execute(f"DROP INDEX {name}")
 
     copy(pg, src, "channels", ["id", "name", "url"], "SELECT id, name, url FROM channels")
     copy(pg, src, "episodes",
@@ -125,7 +126,7 @@ def seed(src, pg, replace):
     for statement in indexes:
         started = time.perf_counter()
         pg.execute(statement)
-        log(f"{statement.split(' ON ')[0].replace('IF NOT EXISTS ', '')}: {time.perf_counter() - started:.0f} s")
+        log(f"{statement.split(' ON ')[0]}: {time.perf_counter() - started:.0f} s")
     pg.execute("ANALYZE")
 
 

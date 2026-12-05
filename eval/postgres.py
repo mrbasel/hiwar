@@ -1,12 +1,13 @@
-"""Search methods over the server's Postgres database (pipeline/schema.sql).
+"""Search methods over the server's Postgres database (services/api/src/db/schema.ts).
 
-Seed one from the server's SQLite database with pipeline.seed_pg, into the
-Postgres at PG_URL (default: a local ParadeDB container):
+Make one from the server's SQLite database, at PG_URL (default: a local
+ParadeDB container):
 
     docker run -d --name hiwar-pg -e POSTGRES_PASSWORD=hiwar -e POSTGRES_DB=hiwar \\
       -p 127.0.0.1:5433:5432 -v hiwar-pg:/var/lib/postgresql paradedb/paradedb:latest
-    DATABASE_URL=postgresql://postgres:hiwar@127.0.0.1:5433/hiwar \\
-      uv run python -m pipeline.seed_pg --db rawi.db
+    export DATABASE_URL=postgresql://postgres:hiwar@127.0.0.1:5433/hiwar
+    pnpm --dir services/api db:migrate
+    uv run python -m pipeline.seed_pg --db rawi.db
 
 pg_bm25 matches like methods.bm25: every query word must be in the heading or
 the text, and the heading weighs HEADING_WEIGHT times the text. pg_semantic
