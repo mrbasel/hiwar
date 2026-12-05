@@ -15,8 +15,11 @@ map = [
     "scikit-learn>=1.9.1",
     "umap-learn>=0.5.12",
 ]
+postgres = [
+    "psycopg[binary]>=3.3.9",
+]
 
 [tool.uv]
 package = false
 # Everything locally; the server syncs with --no-default-groups.
-default-groups = ["download", "map"]
+default-groups = ["download", "map", "postgres"]

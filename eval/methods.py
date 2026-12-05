@@ -8,7 +8,7 @@ METHODS so `eval.retrieve` runs them.
 import re
 
 from pipeline.normalize import normalize
-from . import semantic
+from . import postgres, semantic
 
 # Same as services/api/src/db/queries.ts, so the baseline is what the site serves.
 HEADING_WEIGHT = 3
@@ -80,4 +80,7 @@ METHODS = {
     "hybrid_bge_m3": hybrid_bge_m3,
     "semantic_bge_m3_quantized": semantic_bge_m3_quantized,
     "hybrid_bge_m3_quantized": hybrid_bge_m3_quantized,
+    "pg_bm25": postgres.pg_bm25,
+    "pg_bm25_stem": postgres.pg_bm25_stem,
+    "pg_tsvector": postgres.pg_tsvector,
 }
