@@ -33,7 +33,7 @@ export const Route = createFileRoute("/")({
   validateSearch: searchSchema,
   search: { middlewares: [stripSearchParams(defaults)] },
   head: ({ match }) => ({
-    meta: [{ title: match.search.q ? `${match.search.q} | بحث في البودكاست` : "بحث في البودكاست" }],
+    meta: [{ title: match.search.q ? `حوار | ${match.search.q}` : "حوار" }],
   }),
   component: SearchPage,
 });
