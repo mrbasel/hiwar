@@ -10,7 +10,7 @@
     "serve": "node dist/server.js",
     "check": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "tsx src/db/migrate.ts"
   },
   "dependencies": {
     "compression": "^1.8.2",
