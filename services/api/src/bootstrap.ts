@@ -1,11 +1,6 @@
 import { config } from "./config.js";
-import {
-  cloudflareEmbedder,
-  loadIndex,
-  localEmbedder,
-  openRouterEmbedder,
-  type Semantic,
-} from "./search/semantic.js";
+import { modelOfVectors, vectorCount } from "./db/queries.js";
+import { cloudflareEmbedder, localEmbedder, openRouterEmbedder, type Semantic } from "./search/semantic.js";
 
 async function loadSemantic(): Promise<Semantic | undefined> {
   if (config.queryEmbedder === "openrouter" && !config.openRouterKey) {
@@ -17,28 +12,24 @@ async function loadSemantic(): Promise<Semantic | undefined> {
     return undefined;
   }
 
-  let started = performance.now();
-  const index = loadIndex(config.embeddingModel);
-  if (!index) {
-    console.warn(`no ${config.embeddingModel} vectors in ${config.dbPath}: BM25 search only`);
+  const model = config.embeddingModel;
+  if ((await modelOfVectors()) !== model || !(await vectorCount())) {
+    console.warn(`no ${model} vectors in the database: BM25 search only`);
     return undefined;
   }
-  console.log(
-    `loaded ${index.live.length} vectors (${index.model}) in ${Math.round(performance.now() - started)} ms`,
-  );
 
   if (config.queryEmbedder === "openrouter") {
-    return { index, embed: openRouterEmbedder(index.model, config.openRouterKey!) };
+    return { model, embed: openRouterEmbedder(model, config.openRouterKey!) };
   }
   if (config.queryEmbedder === "cloudflare") {
-    return { index, embed: cloudflareEmbedder(index.model, config.cloudflareAccount!, config.cloudflareToken!) };
+    return { model, embed: cloudflareEmbedder(model, config.cloudflareAccount!, config.cloudflareToken!) };
   }
-  started = performance.now();
-  console.log(`loading ${index.model} for queries from ${config.modelsDir} (downloaded on first start)`);
+  const started = performance.now();
+  console.log(`loading ${model} for queries from ${config.modelsDir} (downloaded on first start)`);
   try {
-    const embed = await localEmbedder(index.model, config.modelsDir);
+    const embed = await localEmbedder(model, config.modelsDir);
     console.log(`loaded the query model in ${Math.round(performance.now() - started)} ms`);
-    return { index, embed };
+    return { model, embed };
   } catch (err) {
     console.warn(`could not load the query model: ${(err as Error).message}: BM25 search only`);
     return undefined;

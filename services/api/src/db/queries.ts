@@ -1,10 +1,14 @@
-import { inflateSync } from "node:zlib";
+import { and, asc, count, desc, eq, gte, inArray, lte, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { db } from "./connection.js";
+import { buildInfo, channels, DIMS, docs, episodes, sections, type StoredSegment } from "./schema.js";
 
 // BM25 weights: heading, transcript.
 const HEADING_WEIGHT = 3;
 const TEXT_WEIGHT = 1;
-const BM25 = `bm25(sections_fts, ${HEADING_WEIGHT}, ${TEXT_WEIGHT})`;
+// Docs rescored with their full vectors, out of the nearest by sign bits:
+// more finds more of the exact top docs, slower. 1000 found the same results
+// as 4000 in eval/postgres.py.
+const RESCORED = 1000;
 
 export interface Hit {
   id: number;
@@ -31,13 +35,21 @@ export interface Segment {
   speaker_change: boolean;
 }
 
-function placeholders(n: number): string {
-  return Array(n).fill("?").join(", ");
-}
-
-const HIT_COLUMNS = `s.id, s.idx, s.title, s.start_time, s.end_time,
-  e.id AS episode_id, e.title AS episode_title, e.show, e.date, e.url, e.duration,
-  e.description, e.transcript_source`;
+const hitColumns = {
+  id: sections.id,
+  idx: sections.idx,
+  title: sections.title,
+  start_time: sections.startTime,
+  end_time: sections.endTime,
+  episode_id: episodes.id,
+  episode_title: episodes.title,
+  show: episodes.show,
+  date: episodes.date,
+  url: episodes.url,
+  duration: episodes.duration,
+  description: episodes.description,
+  transcript_source: episodes.transcriptSource,
+};
 
 export interface Scope {
   shows: string[];
@@ -45,83 +57,84 @@ export interface Scope {
   endDate?: string;
 }
 
-// Bind the match, then scopeArgs().
-function ftsFrom(scope: Scope): string {
-  const where = ["sections_fts MATCH ?"];
-  if (scope.shows.length) where.push(`e.channel_id IN (${placeholders(scope.shows.length)})`);
-  if (scope.startDate) where.push("e.date >= ?");
-  if (scope.endDate) where.push("e.date <= ?");
-  return `
-    FROM sections_fts
-    JOIN sections s ON s.id = sections_fts.rowid
-    JOIN episodes e ON e.id = s.episode_id
-    WHERE ${where.join(" AND ")}`;
-}
-
-function scopeArgs(scope: Scope): string[] {
-  return [scope.shows, scope.startDate ?? [], scope.endDate ?? []].flat();
-}
-
-export function countMatchingEpisodes(match: string, scope: Scope): number {
-  return Number(
-    db.prepare(`SELECT count(DISTINCT s.episode_id) AS n ${ftsFrom(scope)}`).get(match, ...scopeArgs(scope))!.n,
+// Sections of episodes in the scope; undefined if it's everything.
+function inScope(episodeId: SQLWrapper, scope: Scope): SQL | undefined {
+  const where = and(
+    scope.shows.length ? inArray(episodes.channelId, scope.shows) : undefined,
+    scope.startDate ? gte(episodes.date, scope.startDate) : undefined,
+    scope.endDate ? lte(episodes.date, scope.endDate) : undefined,
   );
+  return where && sql`${episodeId} IN (SELECT ${episodes.id} FROM ${episodes} WHERE ${where})`;
 }
 
-export function bm25EpisodeIds(
-  match: string,
+// Every term in the heading or the text (pg_search), the heading weighing more.
+function matching(terms: string[], scope: Scope): SQL {
+  const each = terms.map(
+    (t) => sql`(${sections.headingNorm} ||| ${t}::pdb.boost(${sql.raw(String(HEADING_WEIGHT))})
+      OR ${sections.textNorm} ||| ${t}::pdb.boost(${sql.raw(String(TEXT_WEIGHT))}))`,
+  );
+  return and(...each, inScope(sections.episodeId, scope))!;
+}
+
+const bm25 = sql<number>`pdb.score(${sections.id})`;
+
+// A page of episodes matching every term, each ranked by its best section,
+// with their matching sections best first, and how many episodes match in
+// all. The terms are matched once, for all three.
+export async function bm25Page(
+  terms: string[],
   scope: Scope,
   limit: number,
   offset: number,
-): string[] {
-  return db
-    .prepare(
-      // MATERIALIZED: bm25() can't run inside an aggregate.
-      `WITH matches AS MATERIALIZED (SELECT s.episode_id, ${BM25} AS score ${ftsFrom(scope)})
-       SELECT episode_id FROM matches
-       GROUP BY episode_id ORDER BY min(score), episode_id
-       LIMIT ? OFFSET ?`,
-    )
-    .all(match, ...scopeArgs(scope), limit, offset)
-    .map((r) => String(r.episode_id));
+): Promise<{ total: number; hits: Hit[] }> {
+  const rows = (await db.execute(sql`
+    WITH matches AS MATERIALIZED (
+      SELECT ${sections.id} AS id, ${sections.episodeId} AS episode_id, ${bm25} AS score
+      FROM ${sections} WHERE ${matching(terms, scope)}),
+    ranked AS (
+      SELECT episode_id, max(score) AS best, count(*) OVER () AS total
+      FROM matches GROUP BY episode_id),
+    page AS (
+      SELECT * FROM ranked ORDER BY best DESC, episode_id LIMIT ${limit} OFFSET ${offset})
+    SELECT s.id, s.idx, s.title, s.start_time, s.end_time, e.id AS episode_id, e.title AS episode_title,
+      e.show, e.date, e.url, e.duration, e.description, e.transcript_source, m.score,
+      coalesce((SELECT total FROM ranked LIMIT 1), 0)::int AS total
+    FROM page p
+    JOIN matches m ON m.episode_id = p.episode_id
+    JOIN ${sections} s ON s.id = m.id
+    JOIN ${episodes} e ON e.id = p.episode_id
+    ORDER BY p.best DESC, p.episode_id, m.score DESC, m.id`)) as unknown as (Hit & { total: number })[];
+  // presentHit() takes only the hit's own fields, so `total` goes no further.
+  if (rows.length) return { total: rows[0].total, hits: rows };
+  // Past the last page: no rows to carry the total.
+  const [row] = await db
+    .select({ n: sql<number>`count(DISTINCT ${sections.episodeId})::int` })
+    .from(sections)
+    .where(matching(terms, scope));
+  return { total: row.n, hits: [] };
 }
 
-export function bm25Hits(match: string, scope: Scope, episodeIds: string[]): Hit[] {
-  return db
-    .prepare(
-      `SELECT ${HIT_COLUMNS}, ${BM25} AS score ${ftsFrom(scope)}
-       AND s.episode_id IN (${placeholders(episodeIds.length)})
-       ORDER BY score`,
-    )
-    .all(match, ...scopeArgs(scope), ...episodeIds) as unknown as Hit[];
+export async function bm25SectionIds(terms: string[], scope: Scope, limit: number): Promise<number[]> {
+  const rows = await db
+    .select({ id: sections.id })
+    .from(sections)
+    .where(matching(terms, scope))
+    .orderBy(desc(bm25), asc(sections.id))
+    .limit(limit);
+  return rows.map((r) => r.id);
 }
 
-export function bm25SectionIds(match: string, scope: Scope, limit: number): number[] {
-  return db
-    .prepare(
-      `SELECT s.id ${ftsFrom(scope)}
-       ORDER BY ${BM25}
-       LIMIT ?`,
-    )
-    .all(match, ...scopeArgs(scope), limit)
-    .map((r) => Number(r.id));
-}
-
-export function hitsByIds(ids: number[]): Hit[] {
+export async function hitsByIds(ids: number[]): Promise<Hit[]> {
   if (!ids.length) return [];
   return db
-    .prepare(
-      `SELECT ${HIT_COLUMNS}, 0 AS score FROM sections s JOIN episodes e ON e.id = s.episode_id
-       WHERE s.id IN (${placeholders(ids.length)})`,
-    )
-    .all(...ids) as unknown as Hit[];
+    .select({ ...hitColumns, score: sql<number>`0` })
+    .from(sections)
+    .innerJoin(episodes, eq(episodes.id, sections.episodeId))
+    .where(inArray(sections.id, ids)) as Promise<Hit[]>;
 }
 
-// A section's segments, stored as zlib-compressed JSON (see pipeline/export.py).
-function decodeSegments(blob: Uint8Array | null): Segment[] {
-  if (!blob) return [];
-  const rows = JSON.parse(inflateSync(blob).toString()) as [number, number, number, string, number][];
-  return rows.map(([idx, start_time, end_time, text, speaker_change]) => ({
+function decodeSegments(rows: StoredSegment[] | null): Segment[] {
+  return (rows ?? []).map(([idx, start_time, end_time, text, speaker_change]) => ({
     idx,
     start_time,
     end_time,
@@ -130,29 +143,43 @@ function decodeSegments(blob: Uint8Array | null): Segment[] {
   }));
 }
 
-export function segmentsBySection(ids: number[]): Map<number, Segment[]> {
-  const rows = db
-    .prepare(`SELECT id, segments FROM sections WHERE id IN (${placeholders(ids.length)})`)
-    .all(...ids) as { id: number; segments: Uint8Array | null }[];
+export async function segmentsBySection(ids: number[]): Promise<Map<number, Segment[]>> {
+  const rows = await db
+    .select({ id: sections.id, segments: sections.segments })
+    .from(sections)
+    .where(inArray(sections.id, ids));
   return new Map(rows.map((r) => [r.id, decodeSegments(r.segments)]));
 }
 
 // When episodes last changed; older exports only say when they were made.
-export function publishedAt(): string | null {
-  const row = db
-    .prepare("SELECT value FROM build_info WHERE key IN ('published_at', 'exported_at') ORDER BY key DESC LIMIT 1")
-    .get();
-  return row ? JSON.parse(row.value as string) : null;
+export async function publishedAt(): Promise<string | null> {
+  const [row] = await db
+    .select({ value: buildInfo.value })
+    .from(buildInfo)
+    .where(inArray(buildInfo.key, ["published_at", "exported_at"]))
+    .orderBy(desc(buildInfo.key))
+    .limit(1);
+  return (row?.value as string | undefined) ?? null;
 }
 
-export function listShows() {
+export async function modelOfVectors(): Promise<string | null> {
+  const [row] = await db.select({ value: buildInfo.value }).from(buildInfo).where(eq(buildInfo.key, "model"));
+  return (row?.value as string | undefined) ?? null;
+}
+
+export async function vectorCount(): Promise<number> {
+  const [row] = await db.select({ n: count() }).from(docs);
+  return row.n;
+}
+
+export async function listShows() {
+  const episodeCount = count().as("episodes");
   return db
-    .prepare(
-      `SELECT c.id, trim(c.name) AS name, count(*) AS episodes
-       FROM episodes e JOIN channels c ON c.id = e.channel_id
-       GROUP BY c.id ORDER BY episodes DESC, name`,
-    )
-    .all();
+    .select({ id: channels.id, name: sql<string>`trim(${channels.name})`.as("name"), episodes: episodeCount })
+    .from(episodes)
+    .innerJoin(channels, eq(channels.id, episodes.channelId))
+    .groupBy(channels.id)
+    .orderBy(desc(episodeCount), asc(sql`name`));
 }
 
 export interface EpisodeRow {
@@ -178,15 +205,25 @@ export interface SectionRow {
   segments: Segment[];
 }
 
-export function episodeById(id: string): EpisodeRow | undefined {
-  return db
-    .prepare(
-      `SELECT e.id, e.title, e.show, e.date, e.duration, e.url, e.description, e.transcript_source,
-         c.id AS channel_id, trim(c.name) AS channel_name, c.url AS channel_url
-       FROM episodes e LEFT JOIN channels c ON c.id = e.channel_id
-       WHERE e.id = ?`,
-    )
-    .get(id) as unknown as EpisodeRow | undefined;
+export async function episodeById(id: string): Promise<EpisodeRow | undefined> {
+  const [row] = await db
+    .select({
+      id: episodes.id,
+      title: episodes.title,
+      show: episodes.show,
+      date: episodes.date,
+      duration: episodes.duration,
+      url: episodes.url,
+      description: episodes.description,
+      transcript_source: episodes.transcriptSource,
+      channel_id: channels.id,
+      channel_name: sql<string | null>`trim(${channels.name})`,
+      channel_url: channels.url,
+    })
+    .from(episodes)
+    .leftJoin(channels, eq(channels.id, episodes.channelId))
+    .where(eq(episodes.id, id));
+  return row as EpisodeRow | undefined;
 }
 
 export interface EpisodeSummary {
@@ -198,18 +235,87 @@ export interface EpisodeSummary {
   url: string;
 }
 
-export function episodesByIds(ids: string[]): EpisodeSummary[] {
+export async function episodesByIds(ids: string[]): Promise<EpisodeSummary[]> {
   if (!ids.length) return [];
   return db
-    .prepare(
-      `SELECT id, title, show, date, duration, url FROM episodes WHERE id IN (${placeholders(ids.length)})`,
-    )
-    .all(...ids) as unknown as EpisodeSummary[];
+    .select({
+      id: episodes.id,
+      title: episodes.title,
+      show: episodes.show,
+      date: episodes.date,
+      duration: episodes.duration,
+      url: episodes.url,
+    })
+    .from(episodes)
+    .where(inArray(episodes.id, ids)) as Promise<EpisodeSummary[]>;
 }
 
-export function sectionsOfEpisode(id: string): SectionRow[] {
-  const rows = db
-    .prepare(`SELECT id, idx, title, start_time, end_time, segments FROM sections WHERE episode_id = ? ORDER BY idx`)
-    .all(id) as unknown as (Omit<SectionRow, "segments"> & { segments: Uint8Array | null })[];
-  return rows.map((r) => ({ ...r, segments: decodeSegments(r.segments) }));
+export async function sectionsOfEpisode(id: string): Promise<SectionRow[]> {
+  const rows = await db
+    .select({
+      id: sections.id,
+      idx: sections.idx,
+      title: sections.title,
+      start_time: sections.startTime,
+      end_time: sections.endTime,
+      segments: sections.segments,
+    })
+    .from(sections)
+    .where(eq(sections.episodeId, id))
+    .orderBy(asc(sections.idx));
+  return rows.map((r) => ({ ...r, segments: decodeSegments(r.segments) }) as SectionRow);
+}
+
+// pgvector's text form of a vector.
+function vectorLiteral(v: Float32Array): SQL {
+  if (v.length !== DIMS) throw new Error(`query vector has ${v.length} dimensions, not ${DIMS}`);
+  return sql`${`[${v.join(",")}]`}::halfvec(${sql.raw(String(DIMS))})`;
+}
+
+const bits = (v: SQL | typeof docs.embedding) => sql`binary_quantize(${v})::bit(${sql.raw(String(DIMS))})`;
+
+// The k sections best opened by docs near q, best first: the RESCORED docs
+// nearest by the Hamming distance of their sign bits (the HNSW index), rescored
+// with their full vectors. Several docs can open the same section; a section
+// scores as its best.
+export async function nearestSectionIds(q: Float32Array, k: number, scope: Scope): Promise<number[]> {
+  const v = vectorLiteral(q);
+  const candidates = db.$with("candidates").as(
+    db
+      .select({ sectionId: docs.sectionId, score: sql<number>`-(${docs.embedding} <#> ${v})`.as("score") })
+      .from(docs)
+      .where(inScope(docs.episodeId, scope))
+      .orderBy(sql`${bits(docs.embedding)} <~> ${bits(v)}`)
+      .limit(RESCORED),
+  );
+  const rows = await db
+    .with(candidates)
+    .select({ id: candidates.sectionId })
+    .from(candidates)
+    .groupBy(candidates.sectionId)
+    .orderBy(desc(sql`max(${candidates.score})`), asc(candidates.sectionId))
+    .limit(k);
+  return rows.map((r) => r.id);
+}
+
+// Episodes whose chapters are nearest an episode's own doc, by their best
+// chapter, with their channels; [] if the episode has no doc.
+export async function nearestEpisodes(id: string): Promise<{ id: string; channel: string | null }[]> {
+  const own = sql`(SELECT ${docs.embedding} FROM ${docs} WHERE ${docs.episodeId} = ${id} AND ${docs.kind} = 'episode' LIMIT 1)`;
+  const candidates = db.$with("candidates").as(
+    db
+      .select({ episodeId: docs.episodeId, score: sql<number>`-(${docs.embedding} <#> ${own})`.as("score") })
+      .from(docs)
+      .where(and(eq(docs.kind, "chapter"), sql`${docs.episodeId} <> ${id}`))
+      .orderBy(sql`${bits(docs.embedding)} <~> ${bits(own)}`)
+      .limit(RESCORED),
+  );
+  return db
+    .with(candidates)
+    .select({ id: candidates.episodeId, channel: episodes.channelId })
+    .from(candidates)
+    .innerJoin(episodes, eq(episodes.id, candidates.episodeId))
+    .where(sql`${candidates.score} IS NOT NULL`)
+    .groupBy(candidates.episodeId, episodes.channelId)
+    .orderBy(desc(sql`max(${candidates.score})`), asc(candidates.episodeId));
 }

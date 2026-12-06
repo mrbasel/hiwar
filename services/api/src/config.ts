@@ -7,8 +7,9 @@ if (fs.existsSync(ENV_FILE)) process.loadEnvFile(ENV_FILE);
 
 export const config = {
   dev: process.env.NODE_ENV === "development",
-  // The server's database (pipeline/serve_db.py); `pipeline.export` makes one from podcasts.db.
-  dbPath: process.env.DB_PATH ?? path.join(ROOT, "rawi.db"),
+  // The server's database (services/api/src/db/schema.ts); pipeline/seed_pg.py fills a new one.
+  databaseUrl: process.env.DATABASE_URL ?? "postgres://localhost:5432/hiwar",
+  dbConnections: Number(process.env.DB_CONNECTIONS ?? 5),
   embeddingModel: process.env.EMBEDDING_MODEL ?? "baai/bge-m3",
   // For map.json.
   embeddingsDir: process.env.EMBEDDINGS_DIR ?? path.join(ROOT, "embeddings/bge-m3"),
