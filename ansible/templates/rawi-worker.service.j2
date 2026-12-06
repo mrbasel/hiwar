@@ -1,7 +1,7 @@
 [Unit]
 Description=rawi: build, embed and publish uploaded episodes
-After=network-online.target
-Wants=network-online.target
+After=network-online.target postgresql.service
+Wants=network-online.target postgresql.service
 
 # Started by rawi-worker.path when rawi-ingest takes in uploads, and by
 # rawi-worker.timer for what earlier runs left. See pipeline/worker.py.
@@ -9,8 +9,6 @@ Wants=network-online.target
 Type=oneshot
 User=rawi-writer
 Group=rawi-writer
-# The API's user shares the database through the deploy group.
-UMask=0002
 WorkingDirectory=/srv/rawi/current
 EnvironmentFile=/etc/rawi/pipeline.env
 ExecStart=/srv/rawi/current/.venv/bin/python -m pipeline.worker
@@ -22,10 +20,9 @@ CPUWeight=20
 MemoryHigh=200M
 MemoryMax=300M
 
-# Writes only the database, and talks to OpenRouter.
+# Writes only to the database, and talks to OpenRouter.
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=/srv/rawi/data
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true

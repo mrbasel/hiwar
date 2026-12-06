@@ -1,16 +1,12 @@
 [Unit]
 Description=rawi podcast search
-After=network-online.target
-Wants=network-online.target
+After=network-online.target postgresql.service
+Wants=network-online.target postgresql.service
 
 [Service]
 User=rawi
 Group=rawi
-# The database is rawi-writer's (see rawi-worker.service). Reading it in WAL
-# mode needs write access to its shared-memory file, through the deploy group.
-SupplementaryGroups=deploy
-UMask=0002
-# The release and data deploys link in (see deploy/activate.sh).
+# The release deploys link in (see deploy/activate.sh).
 WorkingDirectory=/srv/rawi/current/api
 EnvironmentFile=/etc/rawi/rawi.env
 # A small young generation: V8 otherwise holds on to ~150 MB it isn't using.
@@ -18,14 +14,13 @@ ExecStart=/usr/bin/node --max-semi-space-size=4 --max-old-space-size=128 dist/se
 Restart=on-failure
 RestartSec=5
 
-# ~200 MB of vectors plus the heap; above this it's swapping, not serving.
-MemoryHigh=500M
-MemoryMax=700M
+# ~90 MB idle, ~150 MB under load; above this it's swapping, not serving.
+MemoryHigh=200M
+MemoryMax=300M
 
-# The API only reads its files and talks to Workers AI.
+# The API only reads its files and the database, and talks to Workers AI.
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=/srv/rawi/data
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true

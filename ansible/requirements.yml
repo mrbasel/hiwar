@@ -4,3 +4,5 @@ collections:
     version: "12.1.0"
   - name: ansible.posix
     version: "2.1.0"
+  - name: community.postgresql
+    version: "4.2.0"

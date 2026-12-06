@@ -21,4 +21,8 @@ swap_size: 2G
 node_major: 24
 uv_version: "0.13.6"
 python_version: "3.12"
+# pg_search is built for one Postgres major: change them together (see
+# ansible/postgres.yml), and the dev and CI image (paradedb/paradedb) with them.
+pg_major: 18
+pg_search_version: "0.27.1"
 app_port: 3000

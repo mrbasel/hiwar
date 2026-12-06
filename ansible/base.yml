@@ -4,8 +4,8 @@
   become: true
 
   tasks:
-    # The API holds ~300 MB of a 1 GB server; swap absorbs spikes instead of
-    # the OOM killer
+    # The API, the worker and Postgres share a 1 GB server; swap absorbs
+    # spikes instead of the OOM killer
     - name: Create the swap file
       ansible.builtin.command: fallocate -l {{ swap_size }} /swapfile
       args:
