@@ -4,7 +4,9 @@
 
 DATABASE_URL names the Postgres database. Its schema comes from the API's
 migrations (services/api/src/db/schema.ts; `pnpm db:migrate`), and it must
-have no episodes, unless --replace, which empties every table first.
+have no episodes, unless --replace, which empties every table first. As that
+happens in the same transaction, the old rows take their disk space until it
+commits: --replace needs room for both.
 Everything is copied as it is, ids included, except what SQLite kept in
 another form:
 
@@ -127,7 +129,6 @@ def seed(src, pg, replace):
         started = time.perf_counter()
         pg.execute(statement)
         log(f"{statement.split(' ON ')[0]}: {time.perf_counter() - started:.0f} s")
-    pg.execute("ANALYZE")
 
 
 def main():
@@ -142,9 +143,15 @@ def main():
     src = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
     started = time.time()
     with psycopg.connect(url) as pg:  # one transaction: all or nothing
-        pg.execute("SET maintenance_work_mem = '256MB'")
         seed(src, pg, args.replace)
     log(f"seeded in {time.time() - started:.0f} s")
+    # Outside the transaction, as VACUUM must be. Marks the new rows as visible
+    # to all, which searches would otherwise do bit by bit, slowly, writing
+    # the pages back as they go; and gathers the planner's statistics.
+    started = time.time()
+    with psycopg.connect(url, autocommit=True) as pg:
+        pg.execute("VACUUM (ANALYZE)")
+    log(f"vacuumed in {time.time() - started:.0f} s")
 
 
 if __name__ == "__main__":
