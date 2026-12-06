@@ -68,8 +68,15 @@ export const sections = pgTable(
   },
   (t) => [
     unique().on(t.episodeId, t.idx),
-    // Words as normalize() left them, without stemming (see eval/postgres.py).
-    index("sections_search").using("paradedb", t.id, t.headingNorm, t.textNorm),
+    // Words as normalize() left them, without stemming (see eval/postgres.py),
+    // split at anything but a letter or digit, like words() in normalize.ts:
+    // `#بودكاست_وجدان` is two words.
+    index("sections_search").using(
+      "paradedb",
+      t.id,
+      sql`(${t.headingNorm}::pdb.simple)`,
+      sql`(${t.textNorm}::pdb.simple)`,
+    ),
   ],
 );
 

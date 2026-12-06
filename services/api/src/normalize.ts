@@ -12,7 +12,8 @@ function normalize(text: string): string {
   return out.toLowerCase();
 }
 
-// Split roughly like FTS5's unicode61 tokenizer.
+// Split at anything but a letter or digit, like the search index's tokenizer
+// (pg_search's `simple`, see db/schema.ts).
 export function words(text: string): string[] {
   return normalize(text).match(/[\p{L}\p{N}]+/gu) ?? [];
 }

@@ -1,5 +1,5 @@
 {
-  "id": "7e46bd88-d9e8-4484-8e2c-601f2195cf41",
+  "id": "aa51f3ea-6c8f-4d80-9df8-2626b9743237",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -430,15 +430,15 @@
               "nulls": "last"
             },
             {
-              "expression": "heading_norm",
-              "isExpression": false,
+              "expression": "(\"heading_norm\"::pdb.simple)",
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             },
             {
-              "expression": "text_norm",
-              "isExpression": false,
+              "expression": "(\"text_norm\"::pdb.simple)",
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],

@@ -87,5 +87,5 @@ ALTER TABLE "sections" ADD CONSTRAINT "sections_episode_id_episodes_id_fk" FOREI
 CREATE INDEX "docs_episode" ON "docs" USING btree ("episode_id");--> statement-breakpoint
 CREATE INDEX "docs_bits" ON "docs" USING hnsw ((binary_quantize("embedding")::bit(1024)) bit_hamming_ops);--> statement-breakpoint
 CREATE INDEX "episodes_channel" ON "episodes" USING btree ("channel_id","date");--> statement-breakpoint
-CREATE INDEX "sections_search" ON "sections" USING paradedb ("id","heading_norm","text_norm");--> statement-breakpoint
+CREATE INDEX "sections_search" ON "sections" USING paradedb ("id",("heading_norm"::pdb.simple),("text_norm"::pdb.simple));--> statement-breakpoint
 CREATE INDEX "videos_status" ON "videos" USING btree ("status");
