@@ -30,11 +30,13 @@
         state: present
       loop: "{{ admin_users | subelements('authorized_keys') }}"
 
-    # The accounts have no passwords, so sudo can't ask for one
+    # The accounts have no passwords, so sudo can't ask for one. As any user,
+    # not only root: ansible becomes postgres in postgres.yml
     - name: Allow passwordless sudo for admin users
       community.general.sudoers:
         name: "{{ item.name }}"
         user: "{{ item.name }}"
+        runas: ALL
         commands: ALL
         nopassword: true
       loop: "{{ admin_users }}"
