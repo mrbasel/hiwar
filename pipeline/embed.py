@@ -11,7 +11,7 @@ Both go in one table in the database, embeddings_<model name>
 (embeddings_bge_m3 for baai/bge-m3), one row per document: its unit-length
 vector as float16, its channel, and the section a hit on it opens. A chapter's
 is the section that overlaps it most, an episode's its first section; NULL if
-there's none. The site searches them quantized, from pipeline.export.
+there's none.
 `embedding_models` records each model's table and the build it was last
 brought up to date with.
 

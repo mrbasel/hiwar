@@ -1,4 +1,5 @@
-// Every word is quoted, so user input can't break the FTS5 syntax.
+// The query's distinct words, which search matches all of. `match` is how
+// the API reports them, every word quoted, as it did when SQLite searched.
 
 import { words } from "../normalize.js";
 

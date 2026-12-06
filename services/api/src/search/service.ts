@@ -48,9 +48,9 @@ function day(value: string | undefined, name: string): string | undefined {
   return value;
 }
 
-function fts<T>(run: () => T): T {
+async function fts<T>(run: () => Promise<T>): Promise<T> {
   try {
-    return run();
+    return await run();
   } catch (err) {
     throw new QueryError(`Search failed: ${(err as Error).message}`);
   }
@@ -68,12 +68,10 @@ export async function search(params: SearchParams) {
 }
 
 // Pages by episode, so an episode's sections stay on one page.
-function bm25Search(params: SearchParams) {
+async function bm25Search(params: SearchParams) {
   const started = performance.now();
   const { parsed, limit, page, scope } = parse(params);
-  const total = fts(() => queries.countMatchingEpisodes(parsed.match, scope));
-  const episodeIds = fts(() => queries.bm25EpisodeIds(parsed.match, scope, limit, (page - 1) * limit));
-  const hits = episodeIds.length ? fts(() => queries.bm25Hits(parsed.match, scope, episodeIds)) : [];
+  const { total, hits } = await fts(() => queries.bm25Page(parsed.terms, scope, limit, (page - 1) * limit));
   return {
     mode: "keyword",
     query: parsed.match,
@@ -83,7 +81,7 @@ function bm25Search(params: SearchParams) {
     startDate: scope.startDate ?? null,
     endDate: scope.endDate ?? null,
     took_ms: Math.round(performance.now() - started),
-    results: hydrate(groupByEpisode(hits).flat(), parsed),
+    results: await hydrate(groupByEpisode(hits).flat(), parsed),
   };
 }
 
@@ -92,17 +90,16 @@ function bm25Search(params: SearchParams) {
 async function hybridSearch(params: SearchParams, loaded: Semantic) {
   const started = performance.now();
   const { parsed, limit, page, scope } = parse(params);
-  const bm25Ids = fts(() => queries.bm25SectionIds(parsed.match, scope, RRF_DEPTH));
-  const semanticIds = await semanticSearch(loaded, params.q, RRF_DEPTH, {
-    startDate: scope.startDate,
-    endDate: scope.endDate,
-  });
+  const [bm25Ids, semanticIds] = await Promise.all([
+    fts(() => queries.bm25SectionIds(parsed.terms, scope, RRF_DEPTH)),
+    semanticSearch(loaded, params.q, RRF_DEPTH, scope),
+  ]);
   const byKeyword = new Set(bm25Ids);
   const bySemantic = new Set(semanticIds);
 
   const fused = rrf([bm25Ids, semanticIds]);
-  const byId = new Map(queries.hitsByIds(fused.ids).map((h) => [h.id, h]));
-  // A section deleted since the index last caught up has no hit.
+  const byId = new Map((await queries.hitsByIds(fused.ids)).map((h) => [h.id, h]));
+  // A section deleted since the rankings were made has no hit.
   const found = fused.ids.filter((id) => byId.has(id));
   const groups = groupByEpisode(found.map((id) => ({ ...byId.get(id)!, score: fused.scores.get(id)! })));
   const hits = groups.slice((page - 1) * limit, page * limit).flat();
@@ -116,7 +113,7 @@ async function hybridSearch(params: SearchParams, loaded: Semantic) {
     startDate: scope.startDate ?? null,
     endDate: scope.endDate ?? null,
     took_ms: Math.round(performance.now() - started),
-    results: hydrate(hits, parsed).map((r) => ({
+    results: (await hydrate(hits, parsed)).map((r) => ({
       ...r,
       matched_by: [
         ...(byKeyword.has(r.section.id) ? ["keyword"] : []),
@@ -126,8 +123,8 @@ async function hybridSearch(params: SearchParams, loaded: Semantic) {
   };
 }
 
-function hydrate(hits: Hit[], parsed: ParsedQuery) {
+async function hydrate(hits: Hit[], parsed: ParsedQuery) {
   const ids = hits.map((h) => h.id);
-  const segments = ids.length ? queries.segmentsBySection(ids) : new Map<number, Segment[]>();
+  const segments = ids.length ? await queries.segmentsBySection(ids) : new Map<number, Segment[]>();
   return hits.map((h) => presentHit(h, segments.get(h.id) ?? [], parsed.terms));
 }

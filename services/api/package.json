@@ -8,12 +8,16 @@
     "start": "tsx src/server.ts",
     "build": "tsc",
     "serve": "node dist/server.js",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx src/db/migrate.ts"
   },
   "dependencies": {
     "compression": "^1.8.2",
+    "drizzle-orm": "^0.45.4",
     "express": "^5.3.0",
-    "express-rate-limit": "^8.7.4"
+    "express-rate-limit": "^8.7.4",
+    "postgres": "^4.2.0"
   },
   "optionalDependencies": {
     "@huggingface/transformers": "^4.3.2"
@@ -22,6 +26,7 @@
     "@types/compression": "^1.8.1",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.6",
+    "drizzle-kit": "^0.31.11",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   }

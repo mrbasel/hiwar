@@ -1,8 +1,8 @@
 import { episodeById, sectionsOfEpisode } from "../db/queries.js";
 import { link } from "../links.js";
 
-export function presentEpisode(id: string) {
-  const e = episodeById(id);
+export async function presentEpisode(id: string) {
+  const [e, sections] = await Promise.all([episodeById(id), sectionsOfEpisode(id)]);
   if (!e) return undefined;
 
   return {
@@ -17,7 +17,7 @@ export function presentEpisode(id: string) {
       description: (e.description ?? "").replace(/\s*\n\s*\n\s*/g, "\n\n").trim(),
       has_transcript: e.transcript_source !== null,
     },
-    sections: sectionsOfEpisode(id).map((s) => ({
+    sections: sections.map((s) => ({
       id: s.id,
       idx: s.idx,
       title: s.title,

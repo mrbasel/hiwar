@@ -11,13 +11,18 @@ A search engine for Arabic podcasts. It searches the transcripts, titles and cha
 
 ## Getting started
 
-Requirements: Node.js 24 and pnpm.
+Requirements: Node.js 24, pnpm, uv, and Postgres with the pg_search and pgvector extensions (ParadeDB's image has both).
 
 ```sh
 pnpm install
+docker run -d --name hiwar-pg -e POSTGRES_PASSWORD=hiwar -e POSTGRES_DB=hiwar \
+  -p 127.0.0.1:5432:5432 paradedb/paradedb:latest
+export DATABASE_URL=postgresql://postgres:hiwar@127.0.0.1:5432/hiwar
+pnpm --dir services/api db:migrate
+uv run python -m pipeline.seed_pg --db rawi.db  # from a copy of the old SQLite database
 ```
 
-The API serves the database at `rawi.db` in the repo root (or at `DB_PATH`). Its settings, listed in `services/api/src/config.ts`, can go in a `.env` file at the repo root.
+The API reads the database at `DATABASE_URL`. Its settings, listed in `services/api/src/config.ts`, can go in a `.env` file at the repo root. Schema changes go in `services/api/src/db/schema.ts`, then `pnpm --dir services/api db:generate` makes a migration.
 
 Run the API (port 3000) and the frontend (port 5173):
 

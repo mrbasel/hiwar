@@ -3,7 +3,7 @@
 Brute force: the query vector against every document vector, held in memory;
 or, with quantized=True, as the site searches (services/api/src/search/semantic.ts):
 the documents nearest by the Hamming distance of their sign bits, rescored
-with int8 vectors (see pipeline.export). Results are sections, like the
+with int8 vectors. Results are sections, like the
 other methods: each document is stored with the section a hit on it opens, a
 chapter's the section that overlaps it most and an episode's its first section.
 
@@ -17,7 +17,6 @@ from functools import cache
 import numpy as np
 
 from pipeline.embed import out_dir
-from pipeline.serve_db import quantize
 from pipeline.openrouter import api_key, embed
 
 # As in services/api/src/search/semantic.ts.
@@ -34,6 +33,14 @@ def load(conn, model):
     vectors = np.frombuffer(b"".join(r[0] for r in rows), dtype="<f2").reshape(len(rows), -1)
     positions = {r[3]: i for i, r in enumerate(rows)}
     return vectors.astype(np.float32), [r[1] for r in rows], [r[2] for r in rows], positions
+
+
+def quantize(vectors):
+    """Sign bits (packed, little-endian), int8 rows and their scales: vector ≈ int8 * scale."""
+    bits = np.packbits(vectors > 0, axis=1, bitorder="little")
+    scales = np.abs(vectors).max(axis=1) / 127
+    int8 = np.round(vectors / scales[:, None]).astype(np.int8)
+    return bits, int8, scales.astype(np.float32)
 
 
 @cache

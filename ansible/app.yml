@@ -26,8 +26,8 @@
       loop: "{{ admin_users }}"
 
     # Writes the database: pipeline.ingest (for the downloader, over ssh) and
-    # pipeline.worker. The deploy group shares it with the API. A shell, as
-    # sshd runs the downloader's forced command with it.
+    # pipeline.worker. A shell, as sshd runs the downloader's forced command
+    # with it. In the deploy group for the worker's trigger file.
     - name: Create the user the pipeline runs as
       ansible.builtin.user:
         name: rawi-writer
@@ -58,7 +58,8 @@
         key: "{{ deploy_public_key }}"
         exclusive: true
 
-    # Releases and data are owned by the deploy group and readable by all
+    # Releases are owned by the deploy group and readable by all; data holds
+    # the worker's trigger
     - name: Create the release and data directories
       ansible.builtin.file:
         path: "{{ item }}"
@@ -72,19 +73,16 @@
         - /srv/rawi/data
         - /srv/rawi/.uv-cache
 
-    # Shared by the worker and rawi-activate; rawi-ingest writes the trigger
-    - name: Create the worker's lock and trigger files
+    # rawi-ingest writes it, and rawi-worker.path starts the worker
+    - name: Create the worker's trigger file
       ansible.builtin.file:
-        path: "{{ item }}"
+        path: /srv/rawi/data/worker.trigger
         state: touch
         owner: rawi-writer
         group: "{{ deploy_user }}"
         mode: "0664"
         modification_time: preserve
         access_time: preserve
-      loop:
-        - /srv/rawi/data/worker.lock
-        - /srv/rawi/data/worker.trigger
 
     - name: Install the activate and ingest scripts
       ansible.builtin.copy:
@@ -147,7 +145,7 @@
         - rawi-worker.timer
       register: worker_units
 
-    # Started by the first deploy that finds a release and data in place
+    # Started by the first deploy
     - name: Enable the app at boot
       ansible.builtin.systemd_service:
         name: rawi
@@ -171,7 +169,7 @@
     - name: Restart the app
       ansible.builtin.shell: |
         systemctl daemon-reload
-        if [ -e /srv/rawi/current ] && [ -e /srv/rawi/data/current ]; then
+        if [ -e /srv/rawi/current ]; then
           systemctl restart rawi
         fi
       changed_when: true

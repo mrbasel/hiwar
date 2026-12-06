@@ -8,6 +8,9 @@
 - name: Prepare the server to run the app
   ansible.builtin.import_playbook: base.yml
 
+- name: Run the app's database
+  ansible.builtin.import_playbook: postgres.yml
+
 - name: Run the app as a service
   ansible.builtin.import_playbook: app.yml
 

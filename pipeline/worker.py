@@ -1,6 +1,6 @@
 """Build, embed and publish the uploads waiting in the server's inbox.
 
-    python -m pipeline.worker [--db PATH] [--lock PATH] [--model MODEL] [--batch N]
+    python -m pipeline.worker [--model MODEL] [--batch N]
 
 Runs on the server, started by `rawi-ingest add` after an upload and by a
 timer. Takes BATCH uploads at a time, oldest first: builds each in memory
@@ -12,14 +12,11 @@ published replaces it.
 An upload that can't be built is recorded as a failed video and dropped. If
 embedding fails, the batch stays in the inbox with the error and the run
 stops; uploads that failed MAX_ATTEMPTS runs are left there (`rawi-ingest
-plan` counts them). One run at a time: a second one exits at once. The lock
-is RAWI_WORKER_LOCK if set, so a switch to another database can wait for it.
+plan` counts them). One run at a time: a second one exits at once (they
+share a Postgres advisory lock). The database is DATABASE_URL.
 """
 
 import argparse
-import fcntl
-import json
-import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -27,12 +24,14 @@ import numpy as np
 
 from .episode import build_episode
 from .openrouter import api_key, embed
-from .serve_db import connect, delete_episode, insert_episode, now, set_info, unpack
+from .serve_db import connect, delete_episode, get_info, insert_episode, now, set_info
 
 BATCH = 50
 EMBED_BATCH = 64
 EMBED_WORKERS = 4
 MAX_ATTEMPTS = 5
+# Any number, the same in every run: pg_try_advisory_lock's key.
+LOCK = 0x7261_7769  # "rawi"
 
 
 def log(msg):
@@ -44,13 +43,13 @@ def build_all(conn, rows):
     built = []
     for video_id, folder, info, captions in rows:
         try:
-            built.append(build_episode(unpack(info), folder, unpack(captions) if captions else {}))
+            built.append(build_episode(info, folder, captions or {}))
         except Exception as e:
             log(f"  {video_id}: can't build it: {e!r}")
-            conn.execute("UPDATE videos SET status = 'failed', reason = ?, updated_at = ? WHERE id = ?",
-                         (f"upload can't be built: {e!r}"[:500], now(), video_id))
-            conn.execute("DELETE FROM inbox WHERE video_id = ?", (video_id,))
-    conn.commit()
+            with conn.transaction():
+                conn.execute("UPDATE videos SET status = 'failed', reason = %s, updated_at = %s WHERE id = %s",
+                             (f"upload can't be built: {e!r}"[:500], now(), video_id))
+                conn.execute("DELETE FROM inbox WHERE video_id = %s", (video_id,))
     return built
 
 
@@ -66,13 +65,13 @@ def publish(conn, built, vectors):
     for b in built:
         ep = b["episode"]
         n = sum(d["section"] is not None for d in b["docs"])
-        with conn:
+        with conn.transaction():
             replaced += delete_episode(conn, ep["id"])
             insert_episode(conn, b, vectors[i:i + n])
             conn.execute(
-                "UPDATE videos SET status = 'built', reason = ?, channel_id = ?, updated_at = ? WHERE id = ?",
+                "UPDATE videos SET status = 'built', reason = %s, channel_id = %s, updated_at = %s WHERE id = %s",
                 (b["reason"], ep["channel_id"], now(), ep["id"]))
-            conn.execute("DELETE FROM inbox WHERE video_id = ?", (ep["id"],))
+            conn.execute("DELETE FROM inbox WHERE video_id = %s", (ep["id"],))
             set_info(conn, published_at=now())
         i += n
     return replaced
@@ -83,8 +82,8 @@ def run(conn, model, batch):
     key, done = None, 0
     while True:
         rows = conn.execute(
-            "SELECT video_id, folder, info, captions FROM inbox WHERE attempts < ?"
-            " ORDER BY received_at, video_id LIMIT ?", (MAX_ATTEMPTS, batch)).fetchall()
+            "SELECT video_id, folder, info, captions FROM inbox WHERE attempts < %s"
+            " ORDER BY received_at, video_id LIMIT %s", (MAX_ATTEMPTS, batch)).fetchall()
         if not rows:
             return done, False
         built = build_all(conn, rows)
@@ -96,9 +95,9 @@ def run(conn, model, batch):
             vectors = embed_all([d["text"] for d in docs], model, key) if docs else np.zeros((0, 0))
         except Exception as e:
             log(f"embedding failed, leaving {len(built)} uploads for the next run: {e}")
-            conn.executemany("UPDATE inbox SET attempts = attempts + 1, error = ? WHERE video_id = ?",
-                             [(str(e)[:500], b["episode"]["id"]) for b in built])
-            conn.commit()
+            with conn.cursor() as cur:
+                cur.executemany("UPDATE inbox SET attempts = attempts + 1, error = %s WHERE video_id = %s",
+                                [(str(e)[:500], b["episode"]["id"]) for b in built])
             return done, True
         replaced = publish(conn, built, vectors)
         done += len(built)
@@ -108,26 +107,20 @@ def run(conn, model, batch):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--db", default=os.environ.get("DB_PATH", "rawi.db"))
-    parser.add_argument("--lock", default=os.environ.get("RAWI_WORKER_LOCK"))
     parser.add_argument("--model", default="baai/bge-m3")
     parser.add_argument("--batch", type=int, default=BATCH)
     args = parser.parse_args()
 
-    lock = open(args.lock or f"{args.db}.worker-lock", "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    conn = connect()
+    # Held until the connection closes.
+    if not conn.execute("SELECT pg_try_advisory_lock(%s)", (LOCK,)).fetchone()[0]:
         log("another run is working through the inbox")
         return
-
-    conn = connect(args.db)
-    row = conn.execute("SELECT value FROM build_info WHERE key = 'model'").fetchone()
-    if not row:
+    model = get_info(conn, "model")
+    if not model:
         set_info(conn, model=args.model)
-        conn.commit()
-    elif json.loads(row[0]) != args.model:
-        raise SystemExit(f"{args.db} holds {json.loads(row[0])} vectors, not {args.model}")
+    elif model != args.model:
+        raise SystemExit(f"the database holds {model} vectors, not {args.model}")
     started = time.time()
     done, failed = run(conn, args.model, args.batch)
     if done or failed:
