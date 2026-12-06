@@ -6,9 +6,10 @@ import { buildInfo, channels, DIMS, docs, episodes, sections, type StoredSegment
 const HEADING_WEIGHT = 3;
 const TEXT_WEIGHT = 1;
 // Docs rescored with their full vectors, out of the nearest by sign bits:
-// more finds more of the exact top docs, slower. 1000 found the same results
-// as 4000 in eval/postgres.py.
-const RESCORED = 1000;
+// more finds more of the exact top docs, but each is a read from disk on a
+// small server, where the vectors don't stay in memory. 400 scored as well
+// as 1000 and 4000 in eval/postgres.py, in under half the time of 1000.
+const RESCORED = 400;
 
 export interface Hit {
   id: number;

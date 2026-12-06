@@ -28,8 +28,9 @@ from . import methods, semantic  # methods imports this module; use its names at
 
 PG_URL = os.environ.get("PG_URL", "postgresql://postgres:hiwar@127.0.0.1:5433/hiwar")
 MODEL = "baai/bge-m3"
-# Docs rescored with the full vectors, out of the nearest by sign bits.
-RESCORED = 1000
+# Docs rescored with the full vectors, out of the nearest by sign bits, as
+# RESCORED in services/api/src/db/queries.ts.
+RESCORED = 400
 
 
 @cache
