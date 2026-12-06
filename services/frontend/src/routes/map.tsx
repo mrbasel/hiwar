@@ -24,7 +24,7 @@ export const Route = createFileRoute("/map")({
   beforeLoad: () => {
     if (!DEV) throw notFound();
   },
-  head: () => ({ meta: [{ title: "خريطة الحلقات" }] }),
+  head: () => ({ meta: [{ title: "حوار | خريطة الحلقات" }] }),
   component: MapPage,
 });
 

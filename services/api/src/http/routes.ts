@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { semantic } from "../bootstrap.js";
 import { config } from "../config.js";
-import { episodeById, listShows, publishedAt, vectorCount } from "../db/queries.js";
+import { episodeById, publishedAt, vectorCount } from "../db/queries.js";
 import { presentEpisode } from "../episodes/present.js";
 import { recommendations } from "../episodes/recommend.js";
 import { QueryError, search, type SearchParams } from "../search/service.js";
@@ -31,7 +31,6 @@ api.get("/search", limit(30), async (req, res) => {
     page: Number(req.query.page) || 1,
     limit: Number(req.query.limit) || 20,
     mode: req.query.mode === "keyword" ? "keyword" : "hybrid",
-    shows: str(req.query.shows)?.split(",").map((s) => s.trim()).filter(Boolean),
     startDate: str(req.query.startDate),
     endDate: str(req.query.endDate),
   };
@@ -40,7 +39,6 @@ api.get("/search", limit(30), async (req, res) => {
       q: params.q,
       requested: params.mode,
       page: params.page,
-      shows: params.shows?.length ?? 0,
       startDate: params.startDate ?? null,
       endDate: params.endDate ?? null,
     },
@@ -60,10 +58,6 @@ api.get("/search", limit(30), async (req, res) => {
 api.get("/health", async (_req, res) => {
   const [published_at, vectors] = await Promise.all([publishedAt(), vectorCount()]);
   res.json({ status: "ok", published_at, vectors, semantic: semantic !== undefined });
-});
-
-api.get("/shows", async (_req, res) => {
-  res.json(await listShows());
 });
 
 api.get("/episodes/:id", async (req, res) => {

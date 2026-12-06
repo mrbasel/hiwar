@@ -52,7 +52,6 @@ const hitColumns = {
 };
 
 export interface Scope {
-  shows: string[];
   startDate?: string;
   endDate?: string;
 }
@@ -60,7 +59,6 @@ export interface Scope {
 // Sections of episodes in the scope; undefined if it's everything.
 function inScope(episodeId: SQLWrapper, scope: Scope): SQL | undefined {
   const where = and(
-    scope.shows.length ? inArray(episodes.channelId, scope.shows) : undefined,
     scope.startDate ? gte(episodes.date, scope.startDate) : undefined,
     scope.endDate ? lte(episodes.date, scope.endDate) : undefined,
   );
@@ -170,16 +168,6 @@ export async function modelOfVectors(): Promise<string | null> {
 export async function vectorCount(): Promise<number> {
   const [row] = await db.select({ n: count() }).from(docs);
   return row.n;
-}
-
-export async function listShows() {
-  const episodeCount = count().as("episodes");
-  return db
-    .select({ id: channels.id, name: sql<string>`trim(${channels.name})`.as("name"), episodes: episodeCount })
-    .from(episodes)
-    .innerJoin(channels, eq(channels.id, episodes.channelId))
-    .groupBy(channels.id)
-    .orderBy(desc(episodeCount), asc(sql`name`));
 }
 
 export interface EpisodeRow {
