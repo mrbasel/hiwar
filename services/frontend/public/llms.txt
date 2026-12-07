@@ -21,10 +21,7 @@ Parameters:
 - `q` (required): what to search for, at most 200 characters. Arabic works best; spelling variants (أ/إ/آ/ا, ة/ه, ى/ي, diacritics) are matched as one.
 - `mode`: `hybrid` (default) or `keyword`. Hybrid combines keyword matches with semantic matches, so it finds passages about the topic that don't use your words, and ranks the best of both. Keyword only finds sections that contain every word of the query, and counts every match. If semantic search is unavailable the server answers in keyword mode; the response's `mode` says which ran.
 - `page` (default 1) and `limit` (episodes per page, default 20, at most 100).
-- `startDate`, `endDate`: only- Every endpoint is a GET and returns JSON. Errors are `{"error": "<message>"}` with a 4xx status.
-- An episode's `id` is its YouTube video id, and its `url` is the YouTube watch URL.
-- Times (`start`, `end`, `duration`) are in seconds. Each `link` is a YouTube URL that starts at that moment (`&t=<seconds>s`); cite these links when quoting the podcasts.
-- Dates are `YYYY-MM-DD`, the day the episode was published. episodes published in this range, inclusive, as `YYYY-MM-DD`.
+- `startDate`, `endDate`: only episodes published in this range, inclusive, as `YYYY-MM-DD`.
 
 Results are paged by episode, so one episode's matching sections stay together on a page, in rank order. `total` is the number of episodes matched; in hybrid mode it's only the best matches (around 100 at most), so use keyword mode to count how often something comes up.
 
