@@ -6,7 +6,7 @@
 # DIR, restarts the API and waits for /api/health to report semantic search.
 # If it doesn't come up, points the link back at what it was and restarts
 # again. Then removes all but the newest few releases. Installed as
-# /usr/local/bin/rawi-activate by ansible/app.yml; run by the GitHub deploy
+# /usr/local/bin/rawi-activate by the Ansible config (app.yml); run by the GitHub deploy
 # workflow.
 #
 # A release first gets the pipeline's Python environment (pipeline.ingest and
@@ -23,9 +23,9 @@ set -euo pipefail
 ROOT=/srv/rawi
 HEALTH=http://127.0.0.1:3000/api/health
 KEEP_RELEASES=5
-# Over its socket, as the user running this (see ansible/postgres.yml).
+# Over its socket, as the user running this (see the Ansible config, postgres.yml).
 DATABASE_URL="postgresql:///rawi?host=/var/run/postgresql"
-# uv and Python 3.12 are installed by ansible/base.yml.
+# uv and Python 3.12 are installed by the Ansible config (base.yml).
 export UV_PYTHON_INSTALL_DIR=/opt/uv/python UV_PYTHON_DOWNLOADS=never UV_CACHE_DIR=$ROOT/.uv-cache
 
 kind=${1:?usage: rawi-activate release DIR}

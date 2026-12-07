@@ -2,10 +2,10 @@
 #
 # backup.sh — dump the database, keeping the newest few dumps
 #
-# Installed as /usr/local/bin/rawi-backup by ansible/postgres.yml; run each
+# Installed as /usr/local/bin/rawi-backup by the Ansible config (postgres.yml); run each
 # night as postgres by rawi-backup.timer. The dumps are on the same disk as
 # the database: copy one off the server to keep it. To restore into an empty
-# database made by ansible/postgres.yml (the indexes are built again):
+# database made by the Ansible config's postgres.yml (the indexes are built again):
 #   sudo -u postgres pg_restore -d rawi --no-owner --role=deploy /var/backups/rawi/<dump>
 #
 set -eu

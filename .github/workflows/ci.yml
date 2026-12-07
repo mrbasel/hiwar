@@ -37,7 +37,7 @@ jobs:
   database:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # The server's Postgres major and pg_search version (ansible/host_vars).
+    # The server's Postgres major and pg_search version (the Ansible config's host_vars).
     services:
       postgres:
         image: paradedb/paradedb:0.27.1-pg18

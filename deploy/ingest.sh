@@ -2,7 +2,7 @@
 #
 # ingest.sh — pipeline/ingest.py from the live release, with the server's settings
 #
-# Installed as /usr/local/bin/rawi-ingest by ansible/app.yml. Runs as
+# Installed as /usr/local/bin/rawi-ingest by the Ansible config (app.yml). Runs as
 # rawi-writer, the only role besides deploy that writes the database:
 #   sudo -u rawi-writer rawi-ingest plan
 #   sudo -u rawi-writer rawi-ingest delete <video id>

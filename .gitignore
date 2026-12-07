@@ -27,3 +27,5 @@ services/frontend/.tanstack/
 # Embeddings (built by pipeline.embed) and the local query model
 embeddings/
 models/
+
+/ansible/
