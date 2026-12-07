@@ -1,14 +1,12 @@
-"""Download new episodes from every source in sources.toml and add them to the database.
+"""Downloading, the steps of one run of the downloader (pipeline/fetch.py).
 
-    scripts/update.sh [--no-download] [--source URL] [--limit N] [--workers N]
-    scripts/update.sh --status
-
-One run:
-1. Adds new entries of sources.toml to `sources` as 'backfilling', and records any
-   info.json in data/ that the database doesn't know about yet.
-2. Retries caption downloads that failed in earlier runs (up to MAX_ATTEMPTS).
-3. Downloads each source, playlists first so a show that's also on a listed
-   channel lands in its own folder:
+1. `sync_sources`, `scan_data`: adds new entries of sources.toml to `sources`
+   as 'backfilling', and records any info.json in data/ that the local state
+   doesn't know about yet.
+2. `retry_failed`: retries caption downloads that failed in earlier runs (up
+   to MAX_ATTEMPTS).
+3. `download_all`: downloads each source, playlists first so a show that's
+   also on a listed channel lands in its own folder:
    - backfilling: every video. A run that gets through the whole list marks
      the source 'complete'. If its first PROBE new videos all lack Arabic
      captions, it's marked 'no_captions', their files are deleted, and it's
@@ -17,20 +15,14 @@ One run:
      checked for FULL_CHECK_DAYS; a playlist (usually oldest first) in full.
    Sources with `enabled = false` are skipped.
    On a rate limit or bot check, downloading stops; the next run picks up.
-4. Fetches metadata (info.json only, no captions) for videos known to have no
-   captions and none on disk, METADATA_PER_RUN per run: their titles and
-   chapters are worth searching even without a transcript. A video that has
-   gained captions since is fetched like a failed one on the next run.
-5. Builds the downloaded episodes into the database (see pipeline/build.py).
+4. `fetch_metadata`: fetches metadata (info.json only, no captions) for videos
+   known to have no captions and none on disk, METADATA_PER_RUN per run: their
+   titles and chapters are worth searching even without a transcript. A video
+   that has gained captions since is fetched like a failed one on the next run.
 
-Exits 0 when everything went through, 2 when downloading stopped on a rate
-limit, 1 on errors. yt-dlp output is appended to logs/sources/<source>.log.
-
-To rebuild from scratch, run it with --no-download against a new DB_PATH (or
-after deleting the old one): every info.json in data/ is queued and built.
+yt-dlp output is appended to <log_dir>/<source>.log.
 """
 
-import argparse
 import os
 import sys
 import tempfile
@@ -38,14 +30,11 @@ import time
 import tomllib
 from collections import Counter
 from functools import partial
-from multiprocessing import Pool
 from pathlib import Path
 
 from . import db
-from .build import build_pending, count_held
 from .download import classify, download_source, fetch_tracks, run, video_id
 
-ROOT = Path(__file__).resolve().parent.parent
 RECENT = 50
 FULL_CHECK_DAYS = 7
 PROBE = 40
@@ -98,7 +87,6 @@ def sync_sources(conn, sources):
 def scan_data(conn, data_dir, pool):
     """Record the info.json files in data/ that aren't in `videos` (all of them, into a new DB)."""
     known = {row[0] for row in conn.execute("SELECT id FROM videos")}
-    built = {row[0] for row in conn.execute("SELECT id FROM episodes")}
     paths = [p for p in sorted(data_dir.glob("*/*.info.json")) if video_id(p) not in known]
     if not paths:
         return []
@@ -109,8 +97,6 @@ def scan_data(conn, data_dir, pool):
             errors.append(f"{path}: unreadable info.json")
         elif video["id"] not in known:  # the same video can be in two folders
             known.add(video["id"])
-            if video["id"] in built:
-                video["status"] = "built"
             db.save_video(conn, video)
             counts[video["status"]] += 1
     conn.commit()
@@ -288,7 +274,7 @@ def download_all(conn, sources, data_dir, log_dir, only=None, after_source=None)
                     conn.execute("UPDATE sources SET status = 'complete' WHERE url = ?", (url,))
                     notes.append("backfill complete")
             if run.listing_failed:
-                errors.append(f"{url}: couldn't list its videos (see logs/sources/{label(url)}.log)")
+                errors.append(f"{url}: couldn't list its videos (see {log_dir / label(url)}.log)")
                 notes.append("couldn't list videos")
             if counts["downloaded"] or counts["failed"]:
                 conn.execute("UPDATE sources SET last_new_at = ? WHERE url = ?", (db.now(), url))
@@ -306,108 +292,3 @@ def download_all(conn, sources, data_dir, log_dir, only=None, after_source=None)
     finally:
         os.unlink(archive)
     return False, errors
-
-
-def print_status(conn, sources):
-    """Sources in sources.toml; disabled or removed ones are listed by their url."""
-    names = {s["url"]: s.get("name") or label(s["url"]) for s in sources}
-    print(f"{'source':40} {'kind':8} {'status':12} {'checked':19}  last new")
-    for url, kind, status, checked, last_new in conn.execute(
-        "SELECT url, kind, status, checked_at, last_new_at FROM sources ORDER BY status, url"
-    ):
-        name = names.get(url, f"({url}, not enabled)")
-        print(f"{name:40} {kind:8} {status:12} {checked or '-':19}  {last_new or '-'}")
-    print("\nvideos: " + ", ".join(
-        f"{n} {status}" for status, n in conn.execute("SELECT status, count(*) FROM videos GROUP BY status")
-    ))
-    held = count_held(conn)
-    if held:
-        print(f"{held} downloaded videos wait for their source to finish backfilling")
-    backlog = conn.execute(
-        "SELECT count(*) FROM videos WHERE status = 'no_captions' AND path IS NULL"
-    ).fetchone()[0]
-    if backlog:
-        print(f"{backlog} videos without captions wait for metadata")
-
-
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--sources", type=Path, default=ROOT / "sources.toml")
-    ap.add_argument("--db", type=Path, default=ROOT / "podcasts.db")
-    ap.add_argument("--data", type=Path, default=ROOT / "data")
-    ap.add_argument("--no-download", action="store_true", help="only build what's already downloaded")
-    ap.add_argument("--source", help="only download this source (its url in sources.toml)")
-    ap.add_argument("--limit", type=int, help="only build this many episodes, for quick checks")
-    ap.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1),
-                    help="parallel processes (each holds one channel's hashes in memory)")
-    ap.add_argument("--metadata-limit", type=int, default=METADATA_PER_RUN,
-                    help="videos without captions to fetch metadata for this run")
-    ap.add_argument("--status", action="store_true", help="show each source's status and exit")
-    args = ap.parse_args()
-
-    data_dir = args.data.resolve()
-    sources = read_sources(args.sources)
-    if args.source and args.source.rstrip("/") not in {s["url"] for s in sources}:
-        ap.error(f"{args.source} is not an enabled source in {args.sources}")
-    conn = db.connect(args.db)
-    sync_sources(conn, sources)
-    if args.status:
-        print_status(conn, sources)
-        return
-
-    t0 = time.time()
-    errors, blocked = [], False
-    log_dir = ROOT / "logs" / "sources"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    with Pool(args.workers) as pool:
-        errors += scan_data(conn, data_dir, pool)
-        if not args.no_download:
-            blocked = retry_failed(conn, data_dir, log_dir)
-            if not blocked:
-                blocked, errs = download_all(conn, sources, data_dir, log_dir,
-                                             args.source and args.source.rstrip("/"))
-                errors += errs
-            if not blocked:  # new episodes matter more than title-only ones
-                blocked = fetch_metadata(conn, data_dir, log_dir, args.metadata_limit)
-        totals, per_channel, build_errors = build_pending(conn, data_dir, pool, args.limit)
-        errors += build_errors
-
-    counts = {
-        t: conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
-        for t in ("channels", "episodes", "sections", "segments")
-    }
-    words = conn.execute("SELECT coalesce(sum(word_count), 0) FROM episodes").fetchone()[0]
-    old = db.read_build_info(conn)
-    run = {
-        "at": db.now(),
-        "seconds": round(time.time() - t0),
-        "rate_limited": blocked,
-        "totals": dict(totals),
-        "per_channel": per_channel,
-        "errors": errors,
-    }
-    # built_at changes only when episodes are added, so eval runs stay comparable until then.
-    conn.execute("DELETE FROM build_info")
-    db.write_build_info(conn, {
-        "built_at": db.now() if totals["episodes"] else old.get("built_at"),
-        "counts": counts,
-        "words": words,
-        "last_run": run,
-    })
-    conn.commit()
-    conn.execute("PRAGMA optimize")
-    conn.close()
-
-    log(f"done in {run['seconds']}s: {totals['episodes']} episodes added")
-    log("  " + ", ".join(f"{v} {k}" for k, v in counts.items()) + f", {words:,} words")
-    if totals:
-        log("  " + ", ".join(f"{v} {k}" for k, v in sorted(totals.items())))
-    for err in errors[:10]:
-        log(f"  error: {err}")
-    if len(errors) > 10:
-        log(f"  ... {len(errors) - 10} more errors in build_info")
-    sys.exit(1 if errors else 2 if blocked else 0)
-
-
-if __name__ == "__main__":
-    main()

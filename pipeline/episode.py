@@ -1,9 +1,8 @@
 """Build one episode in memory, from its metadata and captions.
 
 This is what the server's worker (pipeline/worker.py) does with an upload.
-`make_sections` is shared with pipeline/build.py: clean the transcript, merge
-its lines into utterances and cut it into sections, or fall back to sections
-from the chapters alone. `episode_docs` are the documents pipeline/embed.py
+`make_sections` cleans the transcript, merges its lines into utterances and
+cuts it into sections, or falls back to sections from the chapters alone. `episode_docs` are the documents pipeline/embed.py
 embeds for an episode, and `doc_section` the section a hit on one opens,
 found from the sections' times as embed.py finds it in the database.
 """

@@ -2,10 +2,9 @@
 // to date. Changes go through migrations: edit this file, then
 // `pnpm db:generate`, and the deploy applies them (`pnpm db:migrate`).
 //
-// Written by pipeline/ingest.py and pipeline/worker.py, in plain SQL, and
-// seeded once by pipeline/seed_pg.py. Episodes are added and deleted, never
-// changed: a fixed one is deleted and added again, and deleting it deletes its
-// sections and docs.
+// Written by pipeline/ingest.py and pipeline/worker.py, in plain SQL.
+// Episodes are added and deleted, never changed: a fixed one is deleted and
+// added again, and deleting it deletes its sections and docs.
 
 import { sql } from "drizzle-orm";
 import {

@@ -2,16 +2,16 @@
 
 Its schema is the API's (services/api/src/db/schema.ts), applied by
 migrations (`pnpm db:migrate`); see there for what each table holds. Written
-by pipeline/ingest.py and pipeline/worker.py on the server, and once by
-pipeline/seed_pg.py. The API reads it. Episodes are added and deleted, never
-changed: a fixed one is deleted and added again, and deleting it deletes its
-sections and docs with it.
+by pipeline/ingest.py and pipeline/worker.py on the server; the API reads it.
+Episodes are added and deleted, never changed: a fixed one is deleted and
+added again, and deleting it deletes its sections and docs with it.
 
 Connections are in autocommit mode: what has to be all or nothing goes in
 `with conn.transaction():`.
 """
 
 import os
+import re
 import time
 
 import numpy as np
@@ -20,11 +20,21 @@ from pgvector import HalfVector
 from pgvector.psycopg import register_vector
 from psycopg.types.json import Jsonb
 
-from .db import section_norms, utterance
+from .normalize import normalize
 
 
 def now():
     return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def section_norms(episode_title, section):
+    """(heading_norm, text_norm) of a section, as the full-text index sees it."""
+    return normalize(f"{episode_title or ''} | {section['title']}"), normalize(section["text"])
+
+
+def utterance(seg):
+    """(text, speaker_change) of a segment, its `>>` marks turned into the flag."""
+    return re.sub(r"\s*>>\s*", " ", seg["text"]).strip(), int(seg["text"].startswith(">>"))
 
 
 def connect(url=None):
