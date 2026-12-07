@@ -15,8 +15,15 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "حوار" },
+      // The page is a script-rendered shell, so this is the only text an agent fetching it sees.
+      {
+        name: "description",
+        content:
+          "Hiwar, a search engine for Arabic podcasts. Agents and scripts: the public JSON API is described at /llms.txt",
+      },
     ],
     links: [
+      { rel: "alternate", type: "text/markdown", href: "/llms.txt", title: "API docs for agents" },
       { rel: "stylesheet", href: styles },
       { rel: "icon", href: "/favicon.ico", sizes: "32x32" },
       { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
