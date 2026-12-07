@@ -1,0 +1,127 @@
+# Hiwar (حوار)
+
+> A search engine for Arabic podcasts. It searches the transcripts, titles and chapters of more than 15,000 YouTube podcast episodes, using keyword and semantic search together, and links each result to the second it's said. The JSON API below is public, read-only and needs no key.
+
+Base URL: https://hiwar.baselalnassr.com/api
+
+- Every endpoint is a GET and returns JSON. Errors are `{"error": "<message>"}` with a 4xx status.
+- An episode's `id` is its YouTube video id, and its `url` is the YouTube watch URL.
+- Times (`start`, `end`, `duration`) are in seconds. Each `link` is a YouTube URL that starts at that moment (`&t=<seconds>s`); cite these links when quoting the podcasts.
+- Dates are `YYYY-MM-DD`, the day the episode was published.
+- Episodes are split into sections (the video's chapters, or parts of about 10 minutes when it has none). A section holds the transcript's segments, the lines as they were said.
+- Rate limits are per IP: 30 searches a minute. Over the limit you get a 429; the `RateLimit` header says when to retry.
+- People can open an episode at https://hiwar.baselalnassr.com/episode/<id>, and a search at https://hiwar.baselalnassr.com/?q=<query>.
+
+## Search
+
+`GET /api/search`
+
+Parameters:
+
+- `q` (required): what to search for, at most 200 characters. Arabic works best; spelling variants (أ/إ/آ/ا, ة/ه, ى/ي, diacritics) are matched as one.
+- `mode`: `hybrid` (default) or `keyword`. Hybrid combines keyword matches with semantic matches, so it finds passages about the topic that don't use your words, and ranks the best of both. Keyword only finds sections that contain every word of the query, and counts every match. If semantic search is unavailable the server answers in keyword mode; the response's `mode` says which ran.
+- `page` (default 1) and `limit` (episodes per page, default 20, at most 100).
+- `startDate`, `endDate`: only- Every endpoint is a GET and returns JSON. Errors are `{"error": "<message>"}` with a 4xx status.
+- An episode's `id` is its YouTube video id, and its `url` is the YouTube watch URL.
+- Times (`start`, `end`, `duration`) are in seconds. Each `link` is a YouTube URL that starts at that moment (`&t=<seconds>s`); cite these links when quoting the podcasts.
+- Dates are `YYYY-MM-DD`, the day the episode was published. episodes published in this range, inclusive, as `YYYY-MM-DD`.
+
+Results are paged by episode, so one episode's matching sections stay together on a page, in rank order. `total` is the number of episodes matched; in hybrid mode it's only the best matches (around 100 at most), so use keyword mode to count how often something comes up.
+
+Example: `GET /api/search?q=الذكاء الاصطناعي&limit=5&startDate=2025-01-01`
+
+```json
+{
+  "mode": "hybrid",
+  "query": "\"الذكاء\" AND \"الاصطناعي\"",
+  "total": 42,
+  "page": 1,
+  "limit": 5,
+  "startDate": "2025-01-01",
+  "endDate": null,
+  "took_ms": 380,
+  "results": [
+    {
+      "section": {
+        "id": 42000,
+        "idx": 9,
+        "title": "Chapter title, or null",
+        "title_html": "Chapter title with <mark>matches</mark>",
+        "start": 1456.8,
+        "end": 1861.9,
+        "link": "https://www.youtube.com/watch?v=ShcnRrQljN4&t=1456s"
+      },
+      "episode": {
+        "id": "ShcnRrQljN4",
+        "title": "Episode title",
+        "title_html": "Episode title with <mark>matches</mark>",
+        "show": "Show name",
+        "date": "2025-10-19",
+        "url": "https://www.youtube.com/watch?v=ShcnRrQljN4",
+        "duration": 3963,
+        "has_transcript": true,
+        "description_html": "The episode's description"
+      },
+      "score": 0.032,
+      "snippet": "…about 24 words of the section around the <mark>matches</mark>…",
+      "moments": [
+        {
+          "start": 1502.4,
+          "link": "https://www.youtube.com/watch?v=ShcnRrQljN4&t=1502s",
+          "before": "the line before",
+          "html": "the line with the <mark>matches</mark>",
+          "after": "the line after"
+        }
+      ],
+      "matched_by": ["keyword", "semantic"]
+    }
+  ]
+}
+```
+
+- `query` is the words that were searched for, after normalizing.
+- Fields ending in `_html`, `snippet` and the moments' text are HTML-escaped, with matched words in `<mark>`. Strip the tags and unescape them for plain text.
+- `moments` are up to 3 lines of the section that contain the query's words, with the lines around them; a section found only by meaning may have none, and its `snippet` is then the start of the section.
+- `matched_by` is only in hybrid mode: which of the two searches found the section.
+- `has_transcript` is false for episodes found only by their title and chapters.
+
+## Episode
+
+`GET /api/episodes/{id}`: an episode with its whole transcript, in plain text. 404 if there's no such episode.
+
+```json
+{
+  "episode": {
+    "id": "ShcnRrQljN4",
+    "title": "Episode title",
+    "show": "Show name",
+    "channel": { "id": "UC…", "name": "Channel name", "url": "https://www.youtube.com/…" },
+    "date": "2025-10-19",
+    "duration": 3963,
+    "url": "https://www.youtube.com/watch?v=ShcnRrQljN4",
+    "description": "The episode's description",
+    "has_transcript": true
+  },
+  "sections": [
+    {
+      "id": 41992,
+      "idx": 1,
+      "title": "Chapter title, or null",
+      "start": 0,
+      "end": 212.5,
+      "link": "https://www.youtube.com/watch?v=ShcnRrQljN4&t=0s",
+      "segments": [
+        {
+          "idx": 0,
+          "start": 0,
+          "link": "https://www.youtube.com/watch?v=ShcnRrQljN4&t=0s",
+          "text": "What was said",
+          "speaker_change": false
+        }
+      ]
+    }
+  ]
+}
+```
+
+`speaker_change` is true when the line starts a new speaker's turn. Transcripts can be long: fetch an episode after searching, to read around a result.
