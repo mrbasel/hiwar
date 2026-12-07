@@ -6,9 +6,9 @@ Runs on another machine (e.g. a home server), as
 YouTube blocks the server's IP. The server's database is the source of
 truth. A run starts with its plan (`rawi-ingest plan`: sources and every
 video it knows) and brings a local state database (DIR/state.db,
-podcasts.db's schema) in line with it; what's only local is which files in
-DIR belong to which video. Then it downloads as scripts/update.sh does
-(steps 1-4 in pipeline/update.py), without building, and sends the server
+see pipeline/db.py) in line with it; what's only local is which files in
+DIR belong to which video. Then it downloads (the steps in
+pipeline/update.py), and sends the server
 what it doesn't have yet with `rawi-ingest add`: downloaded videos, to
 publish (those without captions too, for their titles and chapters); videos
 whose captions failed or that have none, as outcomes; and each source's new

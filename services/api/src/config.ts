@@ -7,7 +7,7 @@ if (fs.existsSync(ENV_FILE)) process.loadEnvFile(ENV_FILE);
 
 export const config = {
   dev: process.env.NODE_ENV === "development",
-  // The server's database (services/api/src/db/schema.ts); pipeline/seed_pg.py fills a new one.
+  // The server's database (services/api/src/db/schema.ts).
   databaseUrl: process.env.DATABASE_URL ?? "postgres://localhost:5432/hiwar",
   dbConnections: Number(process.env.DB_CONNECTIONS ?? 5),
   embeddingModel: process.env.EMBEDDING_MODEL ?? "baai/bge-m3",

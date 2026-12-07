@@ -6,12 +6,12 @@ __pycache__/
 # Secrets
 .env
 
-# Raw downloads, logs, and the old pipeline's state files (download state now lives in podcasts.db)
+# Raw downloads, logs, and the eval's source lists
 data/
 logs/
 survey/
 
-# Database (built and updated by scripts/update.sh)
+# Local SQLite databases (the downloader's state.db, the eval's podcasts.db)
 *.db
 *.db.tmp
 *.db-journal

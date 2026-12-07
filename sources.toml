@@ -1,7 +1,7 @@
-# Every YouTube source scripts/update.sh downloads.
+# Every YouTube source the downloader (pipeline/fetch.py) downloads.
 #
 # url      channel (@handle; downloads its Videos tab) or playlist (?list=...); required
-# name     show or channel name, shown in logs and --status
+# name     show or channel name, shown in logs
 # group    network the source belongs to
 # notes    anything worth knowing about it
 # enabled  false to stop downloading it; default true
