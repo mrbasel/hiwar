@@ -22,6 +22,9 @@ export const config = {
   cloudflareToken: process.env.CF_API_TOKEN,
   port: Number(process.env.PORT ?? 3000),
   host: process.env.HOST ?? "0.0.0.0",
+  // Prometheus metrics (src/http/metrics.ts), on a port of their own.
+  metricsPort: Number(process.env.METRICS_PORT ?? 9464),
+  metricsHost: process.env.METRICS_HOST ?? "127.0.0.1",
   // "1" behind a reverse proxy, so rate limits see the client's IP.
   trustProxy: process.env.TRUST_PROXY === "1",
   // The frontend's build (../frontend, `pnpm build`), served alongside the API.
