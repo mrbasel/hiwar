@@ -54,13 +54,15 @@ api.get("/search", limit(30), async (req, res) => {
 });
 
 // For deploys and checks: how current the data is, and whether semantic
-// search loaded. Fails if the database can't be reached.
-api.get("/health", async (_req, res) => {
+// search loaded. Fails if the database can't be reached. It counts every
+// vector, so it's limited too, above the once a second deploy/activate.sh
+// polls it at.
+api.get("/health", limit(120), async (_req, res) => {
   const [published_at, vectors] = await Promise.all([publishedAt(), vectorCount()]);
   res.json({ status: "ok", published_at, vectors, semantic: semantic !== undefined });
 });
 
-api.get("/episodes/:id", async (req, res) => {
+api.get("/episodes/:id", limit(60), async (req: express.Request<{ id: string }>, res) => {
   const episode = await presentEpisode(req.params.id);
   if (episode) res.json(episode);
   else res.status(404).json({ error: "لا توجد حلقة بهذا المعرّف." });
