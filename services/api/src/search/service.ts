@@ -52,7 +52,8 @@ async function fts<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (err) {
-    throw new QueryError(`Search failed: ${(err as Error).message}`);
+    console.error(`search failed: ${(err as Error).message}`);
+    throw new QueryError("Search failed.");
   }
 }
 
