@@ -3,11 +3,11 @@
 // nearestSectionIds in db/queries.ts).
 
 import { nearestSectionIds, type Scope } from "../db/queries.js";
+import { getVector, setVector } from "./cache.js";
 
 const API = "https://openrouter.ai/api/v1/embeddings";
 const CLOUDFLARE_API = "https://api.cloudflare.com/client/v4/accounts";
 const TIMEOUT_MS = 5000;
-const CACHED_QUERIES = 1000;
 // ONNX versions of the indexed models; fp32 matches OpenRouter's vectors.
 const LOCAL_MODELS: Record<string, string> = { "baai/bge-m3": "Xenova/bge-m3" };
 // Workers AI versions of the indexed models; bge-m3's match OpenRouter's vectors.
@@ -19,9 +19,6 @@ export interface Semantic {
   model: string;
   embed: Embedder;
 }
-
-// Recent query vectors, so paging keeps the same ranking.
-const queryCache = new Map<string, Float32Array>();
 
 export async function localEmbedder(model: string, cacheDir: string): Promise<Embedder> {
   const onnx = LOCAL_MODELS[model];
@@ -72,16 +69,15 @@ export function cloudflareEmbedder(model: string, account: string, token: string
   };
 }
 
-async function embedQuery(embed: Embedder, query: string): Promise<Float32Array> {
-  const cached = queryCache.get(query);
+async function embedQuery({ model, embed }: Semantic, query: string): Promise<Float32Array> {
+  const cached = await getVector(model, query);
   if (cached) return cached;
   const vector = await embed(query);
-  queryCache.set(query, vector);
-  if (queryCache.size > CACHED_QUERIES) queryCache.delete(queryCache.keys().next().value!);
+  void setVector(model, query, vector);
   return vector;
 }
 
 // The k sections nearest the query, best first.
-export async function semanticSearch({ embed }: Semantic, query: string, k: number, scope: Scope) {
-  return nearestSectionIds(await embedQuery(embed, query), k, scope);
+export async function semanticSearch(semantic: Semantic, query: string, k: number, scope: Scope) {
+  return nearestSectionIds(await embedQuery(semantic, query), k, scope);
 }

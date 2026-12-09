@@ -1,7 +1,3 @@
-// Prometheus metrics, served on their own port (config.metrics), which only
-// the server itself can reach: Prometheus in the homelab scrapes it over SSH.
-// Counts and timings only. Search terms stay in the request log.
-
 import type { NextFunction, Request, Response } from "express";
 import http from "node:http";
 import client from "prom-client";
@@ -22,6 +18,13 @@ const searches = new client.Histogram({
   help: "Time to answer a search, by the mode it ran in and whether it found anything",
   labelNames: ["mode", "results"] as const,
   buckets: [0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10],
+  registers: [registry],
+});
+
+export const embeddingCache = new client.Counter({
+  name: "hiwar_query_embedding_cache_total",
+  help: "Lookups of query vectors in Redis: hit, miss, or error (down or slow)",
+  labelNames: ["result"] as const,
   registers: [registry],
 });
 

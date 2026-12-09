@@ -17,6 +17,7 @@ export const config = {
   modelsDir: process.env.MODELS_DIR ?? path.join(ROOT, "models"),
   // "local", "openrouter" or "cloudflare" (Workers AI).
   queryEmbedder: process.env.QUERY_EMBEDDER ?? "local",
+  redisUrl: process.env.REDIS_URL,
   openRouterKey: process.env.OPENROUTER_KEY,
   cloudflareAccount: process.env.CF_ACCOUNT_ID,
   cloudflareToken: process.env.CF_API_TOKEN,
