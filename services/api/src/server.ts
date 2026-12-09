@@ -7,6 +7,7 @@ import { requestMetrics, serveMetrics } from "./http/metrics.js";
 import { api } from "./http/routes.js";
 
 const app = express();
+app.disable("x-powered-by");
 if (config.trustProxy) app.set("trust proxy", 1);
 app.use(requestLog);
 app.use(requestMetrics);
