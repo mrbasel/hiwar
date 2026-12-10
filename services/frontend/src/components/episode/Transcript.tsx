@@ -57,22 +57,22 @@ function useCurrentSection(root: RefObject<HTMLElement | null>, enabled: boolean
   return current;
 }
 
+function jumpTo(s: TranscriptSection) {
+  const id = sectionAnchor(s.idx);
+  document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  history.replaceState(history.state, "", `#${id}`);
+}
+
 export function Transcript({ sections }: { sections: TranscriptSection[] }) {
   const root = useRef<HTMLDivElement>(null);
   const chaptered = sections.length > 1;
   const current = useCurrentSection(root, chaptered);
 
-  const jump = (s: TranscriptSection) => {
-    const id = sectionAnchor(s.idx);
-    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-    history.replaceState(history.state, "", `#${id}`);
-  };
-
   return (
     <div ref={root}>
       {chaptered && (
         <div className="sticky top-0 z-10 -mx-1 mb-6 bg-paper/90 px-1 py-2 backdrop-blur supports-[backdrop-filter]:bg-paper/75">
-          <ChapterNav sections={sections} current={current} title={sectionTitle} onJump={jump} />
+          <ChapterNav sections={sections} current={current} title={sectionTitle} onJump={jumpTo} />
         </div>
       )}
       <div className="space-y-10">
