@@ -5,7 +5,7 @@
 DATABASE_URL is a Postgres database the API's migrations have been applied to
 (`pnpm --dir services/api db:migrate`); CI makes one. The tests add an
 episode as an upload would (pipeline.ingest, then the worker's build and
-publish, with made-up vectors in place of OpenRouter's), find it the way the
+publish, with made-up vectors in place of Workers AI's), find it the way the
 API searches, and delete it again. They catch a schema change the
 pipeline's plain SQL hasn't followed.
 """

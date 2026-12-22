@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .episode import episode_docs
-from .openrouter import api_key, embed
+from .cloudflare import api_key, embed
 
 ROOT = Path(__file__).parent.parent / "embeddings"
 LOCK = Path(__file__).parent.parent / "logs/update/.lock"
