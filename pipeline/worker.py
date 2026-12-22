@@ -4,7 +4,7 @@
 
 Runs on the server, started by `rawi-ingest add` after an upload and by a
 timer. Takes BATCH uploads at a time, oldest first: builds each in memory
-(pipeline/episode.py), embeds all their documents with OpenRouter, then adds
+(pipeline/episode.py), embeds all their documents with Workers AI, then adds
 each episode in a transaction of its own that also takes it out of the inbox,
 so the API can show it at once. An upload of an episode that's already
 published replaces it.
@@ -23,7 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 from .episode import build_episode
-from .openrouter import api_key, embed
+from .cloudflare import api_key, embed
 from .serve_db import connect, delete_episode, get_info, insert_episode, now, set_info
 
 BATCH = 50
